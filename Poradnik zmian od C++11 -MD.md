@@ -4804,6 +4804,29 @@ Asercje statyczne są użyteczne także poza szablonami.
 Na przykład implementacja algorytmu może zakładać, że `long long` jest większy niż `int` — założenie prawdziwe na większości systemów, ale **niegwarantowane** przez standard.
 `static_assert` pozwala wykryć takie niezgodności **w czasie kompilacji**.
 
+**Po co używać `static_assert`?**
+
+* **Wcześniejsze wykrywanie błędów** — błąd zgłasza kompilator, a nie dopiero działający program
+  (albo, co gorsza, użytkownik). Zwykłe `assert` sprawdza warunek dopiero w czasie działania programu.
+* **Jawny zapis założeń** — rozmiar typu, wyrównanie, układ struktury (np. gdy dane są zapisywane do pliku
+  lub wysyłane przez sieć) stają się częścią kodu, a nie niewidoczną wiedzą autora.
+* **Czytelne komunikaty w szablonach** — zamiast kilkudziesięciu linii błędów z wnętrza szablonu
+  użytkownik dostaje jedno zdanie, np. „Parametr foo() musi być typem całkowitoliczbowym”.
+* **Brak kosztu w czasie działania** — asercja nie generuje żadnego kodu.
+
+`static_assert` jest deklaracją, więc można go użyć w zakresie przestrzeni nazw, wewnątrz klasy i wewnątrz funkcji.
+Warunek musi być wyrażeniem stałym; zwykle łączy się go z `sizeof`, `alignof` i cechami typów z `<type_traits>`:
+```cpp
+// Zakładamy, że struktura ma dokładnie 8 bajtów (np. bo zapisujemy ją do pliku binarnego).
+struct Naglowek
+{
+    std::uint32_t identyfikator;
+    std::uint32_t rozmiar;
+};
+
+static_assert(sizeof(Naglowek) == 8, "Naglowek musi mieć dokładnie 8 bajtów!");
+```
+
 ##### Uzupełnienie (C++17): komunikat błędu jest opcjonalny
 
 Od C++17 komunikat błędu w `static_assert` stał się **opcjonalny**:
