@@ -3939,6 +3939,32 @@ void mojaFunkcja(Args... args)     // args...  – paczka argumentów
 
 `typename... Args` oznacza „dowolna liczba dowolnych typów”.
 
+Z paczkami parametrów związane są dwa zapisy:
+
+* `sizeof...(Args)` — liczba elementów paczki (stała czasu kompilacji; działa też dla paczki argumentów, np. `sizeof...(args)`),
+* `wzorzec...` — **rozwinięcie paczki** (ang. _pack expansion_): wzorzec stojący przed `...` jest powtarzany dla każdego elementu paczki, a wyniki są rozdzielane przecinkami.
+
+```cpp
+// Dowolna funkcja, która przyjmuje takie argumenty (tylko na potrzeby przykładu).
+template <typename... Typy>
+void przyjmij(Typy...) {}
+
+template <typename... Args>
+void pokaz(Args... args)
+{
+    // Liczba elementów paczki — znana w czasie kompilacji.
+    constexpr std::size_t ile = sizeof...(Args);
+
+    // Rozwinięcie wzorca 'args':
+    // dla pokaz(1, 2, 3) powstaje przyjmij(1, 2, 3).
+    przyjmij(args...);
+
+    // Wzorcem może być dowolne wyrażenie zawierające paczkę:
+    // dla pokaz(1, 2, 3) powstaje przyjmij(1 * 2, 2 * 2, 3 * 2).
+    przyjmij((args * 2)...);
+}
+```
+
 ***
 
 ##### Prosty przykład – bezpieczna funkcja wypisująca dowolną liczbę argumentów
@@ -4047,6 +4073,21 @@ auto suma(Args... args)
 suma(); // 0 — działa dla pustej paczki
 ```
 
+**Pusta paczka.** Wyrażenie fold bez wartości początkowej jest dla pustej paczki
+dozwolone tylko dla trzech operatorów: `&&` (wynik `true`), `||` (wynik `false`)
+oraz `,` (wynik `void()`). Dla pozostałych operatorów to błąd kompilacji —
+dlatego pierwsza wersja `suma()` powyżej nie skompiluje się dla wywołania `suma()`.
+
+Fold jest też wygodny do wypisywania argumentów (zastępuje rekurencyjne `print`):
+```cpp
+template <typename... Args>
+void wypisz(const Args&... args)
+{
+    // Rozwija się do: ((std::cout << a1) << a2) << a3 ...
+    (std::cout << ... << args) << '\n';
+}
+```
+
 Wyrażenia fold eliminują potrzebę pisania przypadku bazowego dla wielu
 prostych operacji na paczkach parametrów.
 
@@ -4108,8 +4149,8 @@ U"To jest znak Unicode: \U00002018."
 
 **Zasady:**
 
-* liczba po `\u` to **16‑bitowy** punkt kodowy Unicode (hex, bez `0x`),
-* liczba po `\U` to **32‑bitowy** punkt kodowy Unicode,
+* po `\u` muszą wystąpić **dokładnie 4** cyfry szesnastkowe (16‑bitowy punkt kodowy Unicode, bez `0x`),
+* po `\U` muszą wystąpić **dokładnie 8** cyfr szesnastkowych (32‑bitowy punkt kodowy Unicode),
 * można wstawiać tylko **poprawne** punkty kodowe,
 * zakres U+D800–U+DFFF jest **zabroniony**, ponieważ jest zarezerwowany dla par surogatów UTF‑16.
 
@@ -4377,16 +4418,47 @@ OutputType operator""_ssuffix(const char* string_values, size_t num_chars);
 OutputType operator""_ssuffix(const wchar_t* string_values, size_t num_chars);
 OutputType operator""_ssuffix(const char16_t* string_values, size_t num_chars);
 OutputType operator""_ssuffix(const char32_t* string_values, size_t num_chars);
+// C++20: dodatkowo przeciążenie dla literałów u8"..." (typ const char8_t[]):
+OutputType operator""_ssuffix(const char8_t* string_values, size_t num_chars);
 
 OutputType some_variable = "1234"_ssuffix;   // const char*
-OutputType some_variable = u8"1234"_ssuffix; // const char*
+OutputType some_variable = u8"1234"_ssuffix; // const char* (C++11–17); od C++20: const char8_t*
 OutputType some_variable = L"1234"_ssuffix;  // const wchar_t*
 OutputType some_variable = u"1234"_ssuffix;  // const char16_t*
 OutputType some_variable = U"1234"_ssuffix;  // const char32_t*
 ```
 
-Nie istnieje alternatywna forma szablonowa dla literałów napisowych.
+W C++11/14/17 nie istnieje alternatywna forma szablonowa dla literałów napisowych
+(forma szablonowa jest dostępna tylko dla literałów liczbowych).
 Literały znakowe działają analogicznie.
+
+> **C++20:** dodano szablon operatora literału przyjmujący **napis jako parametr szablonu**
+> (klasa literalna jako parametr nietypowy szablonu — ang. _class type as non-type template parameter_):
+> ```cpp
+> #include <algorithm>
+> #include <cstddef>
+>
+> // Klasa literalna przechowująca tekst — może być parametrem szablonu.
+> template <std::size_t N>
+> struct StalyNapis
+> {
+>     char znaki[N];
+>
+>     constexpr StalyNapis(const char (&zrodlo)[N])
+>     {
+>         std::copy_n(zrodlo, N, znaki);
+>     }
+> };
+>
+> // Operator literału: napis trafia do parametru szablonu, więc jest dostępny w czasie kompilacji.
+> template <StalyNapis napis>
+> constexpr auto operator""_sn()
+> {
+>     return napis;
+> }
+>
+> constexpr auto s = "abc"_sn; // C++20
+> ```
 
 ***
 
@@ -4427,6 +4499,12 @@ Literały `"s"` nie kolidują ze sobą, ponieważ:
 * `"tekst"s` działa tylko dla **literałów napisowych**,
 * `10s` działa tylko dla **liczb**, tworząc `std::chrono::seconds`.
 
+Kolejne standardowe literały dodały późniejsze standardy:
+
+* **C++17** — `"tekst"sv` tworzy `std::string_view` (`using namespace std::string_view_literals;`),
+* **C++20** — w `<chrono>` dodano literały `d` (dni, `std::chrono::days`) i `y` (lata, `std::chrono::year`),
+  np. `5d`, `2026y`.
+
 ***
 
 #### Model pamięci dla wielowątkowości
@@ -4449,6 +4527,15 @@ Nowy czas życia obiektu — **thread‑local** (oprócz istniejących: _static_
 
 Każdy obiekt, który mógłby mieć statyczny czas życia (tj. żyć przez cały czas wykonywania programu), może zamiast tego mieć czas życia związany z wątkiem.
 Intencją jest to, że podobnie jak inne zmienne o czasie życia statycznego, obiekt thread‑local może być inicjalizowany konstruktorem i niszczony destruktorem.
+
+```cpp
+thread_local int licznikWatku = 0; // każdy wątek ma własną, niezależną kopię tej zmiennej
+
+void pracuj()
+{
+    ++licznikWatku; // zmienia kopię bieżącego wątku — nie ma wyścigu danych z innymi wątkami
+}
+```
 
 ***
 
@@ -4489,7 +4576,7 @@ class JakisTyp
 ##### Jawnie usunięte funkcje (explicitly deleted functions)
 
 Funkcję można jawnie wyłączyć.
-Jest to przydatne do zapobiegania niejawnych konwersji typów.
+Jest to przydatne do zapobiegania niejawnym konwersjom typów.
 
 Specyfikator `= delete` może być użyty, aby zabronić wywołań funkcji z określonymi typami parametrów:
 ```cpp
@@ -4519,6 +4606,7 @@ Na przykład można zapobiec kopiowaniu obiektów klasy przez usunięcie konstru
 ```cpp
 class NieKopiowalny
 {
+public:
     NieKopiowalny();
     NieKopiowalny(const NieKopiowalny&) = delete;
     NieKopiowalny& operator=(const NieKopiowalny&) = delete;
@@ -4595,14 +4683,15 @@ Przykłady:
 auto literal_calkowity          = 1'000'000;
 auto literal_zmiennoprzecinkowy = 0.000'015'3;
 auto literal_binarny            = 0b0100'1100'0110;
-auto tuzin_krorow              = 12'00'00'000; // format indyjski (12 crore)
+auto styl_indyjski             = 12'00'00'000; // grupowanie w stylu indyjskim: 12 crore = 120 000 000
 ```
 
 Separatory cyfr:
 
 * nie wpływają na wartość liczbową,
 * służą wyłącznie poprawie czytelności,
-* mogą być stosowane w dowolnych miejscach między cyframi,
+* mogą być stosowane w dowolnych miejscach **między dwiema cyframi** — nie mogą stać na początku ani na końcu liczby,
+  bezpośrednio po przedrostku (`0x'FF` i `0b'1` to błąd) ani obok kropki dziesiętnej,
 * są zgodne z podobnymi mechanizmami w innych językach (Java, C#, Swift, Python).
 
 Mechanizm ten ułatwia szybkie rozpoznawanie dużych liczb przez człowieka (tzw. _subitizing_), szczególnie w kodzie niskopoziomowym, obliczeniach finansowych i pracy z dużymi stałymi.
@@ -4618,14 +4707,20 @@ C++23 dodaje sufiksy:
 * `uz` / `UZ` — literał typu `std::size_t`,
 * `z` / `Z` — literał typu ze znakiem odpowiadającego `std::size_t` (`std::make_signed_t<std::size_t>`).
 ```cpp
-std::vector<int> v = { 1, 2, 3 };
+#include <iostream>
+#include <vector>
 
-for (auto i = 0uz; i < v.size(); ++i)   // i ma typ std::size_t — brak ostrzeżenia
+int main()
 {
-    std::cout << v[i] << "\n";
-}
+    std::vector<int> v = { 1, 2, 3 };
 
-auto roznica = 5z - 8z;   // wynik -3 (typ ze znakiem)
+    for (auto i = 0uz; i < v.size(); ++i)   // i ma typ std::size_t — brak ostrzeżenia
+    {
+        std::cout << v[i] << "\n";
+    }
+
+    auto roznica = 5z - 8z;   // wynik -3 (typ ze znakiem)
+}
 ```
 Sufiksy można łączyć w dowolnej kolejności (`uz`, `zu`, `UZ`, `ZU`).
 
@@ -4683,7 +4778,7 @@ template <class Typ>
 struct Sprawdz
 {
     static_assert(sizeof(int) <= sizeof(Typ),
-                  "Typ T jest zbyt mały!");
+                  "Typ jest zbyt mały!");
 };
 ```
 
@@ -4695,6 +4790,8 @@ Liczbowy foo(Liczbowy x, Liczbowy y)
 {
     static_assert(is_integral<Liczbowy>::value,
                   "Parametr foo() musi być typem całkowitoliczbowym.");
+
+    return x + y;
 }
 ```
 
@@ -4717,14 +4814,6 @@ static_assert(sizeof(int) == 4);
 Jeśli warunek jest fałszywy, kompilator generuje domyślny komunikat.
 
 ***
-
-##### Uzupełnienie (C++20): `static_assert` w modułach i konceptach
-
-C++20 pozwala używać `static_assert`:
-
-* w modułach (`module`),
-* w definicjach konceptów,
-* w kontekstach wymagających stałej ewaluacji.
 
 ##### Uzupełnienie (C++23): `static_assert(false)` w szablonach i konwersje do `bool`
 
@@ -4778,7 +4867,7 @@ To wyrażenie powinno zwrócić rozmiar typu `InnyTyp`.
 W C++03 takie użycie jest zabronione i powoduje błąd kompilacji.
 C++11 pozwala na to.
 
-To samo dotyczy operatora `alignof` wprowadzonego w C++11 — również może być użyty w analogiczny sposób dla składowych klasy.
+Dotyczy to wyłącznie `sizeof`. Operandem `alignof` może być tylko **nazwa typu** (np. `alignof(InnyTyp)`), a nie składowa klasy.
 
 > **Uwaga praktyczna:**
 > To ułatwia pisanie metaprogramów i szablonów, gdzie chcemy odwołać się do właściwości typu składowej bez potrzeby tworzenia instancji obiektu.
@@ -4813,19 +4902,29 @@ alignas(float) unsigned char bufor[sizeof(float)];
 
 ##### Uzupełnienie (C++17): interference sizes
 
-C++17 wprowadza stałe:
+Gdy dwa wątki zapisują do **różnych** zmiennych leżących w tej samej _linii pamięci podręcznej_
+procesora (zwykle 64 bajty), sprzęt musi nieustannie synchronizować tę linię między rdzeniami,
+co mocno spowalnia program. Zjawisko to nazywa się _false sharing_ (fałszywe współdzielenie).
+
+C++17 dodaje w nagłówku `<new>` dwie stałe:
+
+* `std::hardware_destructive_interference_size` — minimalne odsunięcie dwóch obiektów,
+  żeby **nie** trafiły do tej samej linii (dane modyfikowane przez różne wątki),
+* `std::hardware_constructive_interference_size` — maksymalny rozmiar ciągłego obszaru,
+  który **powinien** zmieścić się w jednej linii (dane używane razem).
+
 ```cpp
-std::hardware_destructive_interference_size
-std::hardware_constructive_interference_size
+#include <atomic>
+#include <new>
+
+// Każdy licznik leży w osobnej linii pamięci podręcznej —
+// dwa wątki zwiększające różne liczniki nie przeszkadzają sobie nawzajem.
+struct Liczniki
+{
+    alignas(std::hardware_destructive_interference_size) std::atomic<int> licznikA{0};
+    alignas(std::hardware_destructive_interference_size) std::atomic<int> licznikB{0};
+};
 ```
-
-Pomagają one unikać _false sharing_ w programach wielowątkowych.
-
-***
-
-##### Uzupełnienie (C++20): alignas w kontekstach constexpr
-
-Od C++20 `alignas` może być używany w obiektach `constexpr`, jeśli wyrównanie jest znane w czasie kompilacji.
 
 ***
 
@@ -5296,7 +5395,7 @@ Standardowe `std::less<>` i `std::greater<>` zostały w C++14 odpowiednio rozsze
 
 ***
 
-#### Uzupełnienie (C++14): drobne rozszerzenia biblioteki
+#### (C++14): drobne rozszerzenia biblioteki
 
 C++14 wprowadza szereg mniejszych, ale praktycznych rozszerzeń w standardowej bibliotece:
 
@@ -5315,7 +5414,7 @@ Piszemy:
 auto ptr = std::make_unique<int>(42);  // bezpieczniej i czytelniej
 ```
 
-Różnica nie jest tylko kosmetyczna. Przy przekazywaniu argumentów do funkcji
+W C++11/14 różnica nie jest tylko kosmetyczna. Przy przekazywaniu argumentów do funkcji
 kompilator może ewaluować ich wyrażenia w dowolnej kolejności. Jeśli jedno
 z wyrażeń rzuci wyjątek po tym jak `new` zaalokowało pamięć,
 ale przed przekazaniem jej do `unique_ptr` — pamięć wycieknie:
@@ -5326,6 +5425,11 @@ f(std::unique_ptr<A>(new A()), mozeRzucic());
 // Bezpieczne — make_unique jest jedną niepodzielną operacją:
 f(std::make_unique<A>(), mozeRzucic());
 ```
+
+> **Uwaga:** od C++17 wyrażenia argumentów funkcji nie mogą się już „przeplatać” — każdy argument
+> (razem z `new` i konstrukcją `unique_ptr`) jest w pełni obliczony przed rozpoczęciem kolejnego,
+> więc ten konkretny wyciek już nie występuje. `make_unique` nadal jest jednak zalecany:
+> nie powtarza nazwy typu i nie wymaga jawnego `new`.
 
 `std::make_shared` (dostępne od C++11) działa analogicznie dla `shared_ptr`,
 a dodatkowo wykonuje **jedną alokację** zamiast dwóch — obiekt i licznik
@@ -5390,8 +5494,26 @@ jak i kontenerów STL, bez specjalizowania szablonów dla obu przypadków.
 
 Funkcja przypisuje nową wartość i zwraca starą:
 ```cpp
+#include <utility>
+
 int x = 5;
-int old = std::exchange(x, 10); // old == 5, x == 10
+int stara = std::exchange(x, 10); // stara == 5, x == 10
+```
+
+Typowe zastosowanie to konstruktor przenoszący, który „wyjmuje” zasób z obiektu źródłowego
+i zostawia go pustym:
+```cpp
+class Uchwyt
+{
+public:
+    Uchwyt(Uchwyt&& inny) noexcept
+        : wskaznik(std::exchange(inny.wskaznik, nullptr)) // przejmij wskaźnik i wyzeruj źródło
+    {
+    }
+
+private:
+    int* wskaznik = nullptr;
+};
 ```
 
 ***
@@ -5595,7 +5717,7 @@ wypisz({"abcdef", 3});  // widok na pierwsze 3 znaki literału
 ```
 
 `std::string_view` obsługuje większość operacji `std::string` niemodyfikujących danych:
-`size()`, `empty()`, `substr()`, `find()`, `starts_with()`, `ends_with()`, operator `[]`, iteratory.
+`size()`, `empty()`, `substr()`, `find()`, operator `[]`, iteratory.
 
 Od C++20 zarówno `std::string_view`, jak i `std::string` zyskują metody
 `starts_with()` i `ends_with()`:
@@ -5607,6 +5729,13 @@ sv.ends_with("world");   // true
 
 std::string s = "plik.txt";
 s.ends_with(".txt");     // true
+```
+
+Literał `"tekst"sv` (C++17) tworzy `std::string_view` bez kopiowania danych:
+```cpp
+using namespace std::string_view_literals;
+
+auto widok = "hello"sv; // std::string_view
 ```
 
 **Ważne ograniczenia:**
@@ -5621,7 +5750,7 @@ s.ends_with(".txt");     // true
 std::string_view niebezpieczne()
 {
     std::string s = "hello";
-    return s; // błąd: s zostanie zniszczone, widok będzie nieprawidłowy
+    return s; // kompiluje się, ale zwraca zwisający widok: 's' jest niszczone przy wyjściu z funkcji
 }
 ```
 
@@ -5656,7 +5785,7 @@ typ, który **może, ale nie musi** zawierać wartość:
 std::optional<int> znajdz(const std::vector<int>& v, int x)
 {
     for (std::size_t i = 0; i < v.size(); ++i)
-        if (v\[i] == x) return static_cast\<int>(i);     // zwraca wartość
+        if (v[i] == x) return static_cast<int>(i);     // zwraca wartość
     return std::nullopt;                                 // zwraca brak wartości
 }
 
@@ -6364,8 +6493,9 @@ Z wielowątkowością:
 * główny wątek wyświetla komunikat „Pobieranie zakończone".
 
 ```cpp
-#include <thread>
 #include <iostream>
+#include <string>
+#include <thread>
 
 void pobierzPlik(const std::string& url)
 {
@@ -6597,8 +6727,10 @@ void zwieksz()
 }
 ```
 
-`std::atomic<T>` działa dla typów całkowitych, wskaźników i `bool`.
-Dla bardziej złożonych typów nadal potrzebny jest mutex.
+Szablon `std::atomic<T>` działa dla typów całkowitych, wskaźników, `bool` i ogólnie dla każdego typu
+**trywialnie kopiowalnego** (ang. _trivially copyable_). Dla większych typów implementacja może
+po cichu użyć wewnętrznego mutexa — sprawdza to funkcja `is_lock_free()`.
+Złożone struktury zwykle nadal chroni się zwykłym mutexem.
 
 Operacje atomowe pozwalają też określić **wymagania widoczności pamięci**
 (ang. _memory ordering_) — czyli gwarancje co do kolejności, w jakiej zmiany
@@ -6638,6 +6770,10 @@ int main()
 `std::promise<T>` i `std::future<T>` pozwalają na ręczne przekazywanie
 wartości między wątkami:
 ```cpp
+#include <future>
+#include <iostream>
+#include <thread>
+
 std::promise<int> obietnica;
 std::future<int> wynik = obietnica.get_future();
 
@@ -6659,24 +6795,58 @@ był dostępny przez `std::future`. Przydatne przy budowaniu kolejek zadań.
 
 ***
 
+#### Uzupełnienie (C++11): `std::lock`, `std::call_once` i `std::this_thread`
+
+* **`std::lock(m1, m2)`** — blokuje kilka mutexów naraz, bez ryzyka zakleszczenia.
+  Zablokowane mutexy przekazuje się potem do `lock_guard` z flagą `std::adopt_lock`
+  (od C++17 wygodniej użyć `std::scoped_lock`, opisanego niżej):
+```cpp
+std::lock(m1, m2); // blokuje oba mutexy bezpiecznie
+std::lock_guard<std::mutex> b1(m1, std::adopt_lock); // przejmuje już zablokowany mutex
+std::lock_guard<std::mutex> b2(m2, std::adopt_lock);
+```
+
+* **`std::call_once`** i **`std::once_flag`** — gwarantują, że dana funkcja wykona się
+  dokładnie raz, nawet gdy wywoła ją wiele wątków jednocześnie:
+```cpp
+std::once_flag flagaInicjalizacji;
+
+void inicjalizuj()
+{
+    // Tylko pierwszy wątek wykona lambdę; pozostałe poczekają na jej zakończenie.
+    std::call_once(flagaInicjalizacji, []() { std::cout << "Jednorazowa inicjalizacja\n"; });
+}
+```
+
+* **`std::this_thread`** — funkcje działające na bieżącym wątku: `get_id()` (identyfikator),
+  `sleep_for(czas)` i `sleep_until(moment)` (uśpienie), `yield()` (oddanie czasu procesora innym wątkom).
+  Liczbę dostępnych wątków sprzętowych zwraca `std::thread::hardware_concurrency()`.
+
+Dodatkowo od C++11 inicjalizacja zmiennych lokalnych `static` jest **bezpieczna wątkowo**
+— kompilator sam dba o to, by zainicjalizować je tylko raz.
+
+***
+
 #### Uzupełnienie (C++14): drobne poprawki
 
 C++14 nie wprowadza dużych zmian w mechanizmach wielowątkowych, ale przynosi
 kilka praktycznych ulepszeń:
 
 * Doprecyzowano zachowanie destruktora `std::future` zwróconego przez `std::async`.
-  W C++11 było niezdefiniowane, czy zniszczenie takiego `std::future` blokuje wątek
-  czy nie. Prowadziło to do subtelnego błędu:
+  W C++11 przepis o tym był sformułowany niejasno, więc implementacje różniły się w tym,
+  czy zniszczenie takiego `std::future` blokuje wątek, czy nie. Prowadziło to do subtelnego błędu:
 ```cpp
   std::async(std::launch::async, zadanie); // wynik ignorowany — tymczasowy future
                                            // natychmiast zniszczony
 ```
 
   Tymczasowy obiekt `std::future` jest tu tworzony i od razu niszczony —
-  w C++11 niektóre implementacje nie czekały wtedy na zakończenie wątku,
-  co mogło prowadzić do niezdefiniowanego zachowania.
+  w C++11 niektóre implementacje nie czekały wtedy na zakończenie zadania,
+  co dawało nieprzenośne zachowanie programu (zależne od kompilatora).
   C++14 precyzuje: destruktor `std::future` zwróconego przez `std::async`
-  **zawsze blokuje** aż wątek zakończy pracę.
+  **blokuje** aż zadanie zakończy pracę. W praktyce zapis powyżej działa więc synchronicznie —
+  jak zwykłe wywołanie funkcji. Dotyczy to tylko `future` zwróconych przez `std::async`;
+  zwykły `std::future` uzyskany z `std::promise` nie blokuje w destruktorze.
 
   Aby uniknąć tego problemu, zawsze przechowuj wynik `std::async`:
 ```cpp
@@ -6780,8 +6950,8 @@ Dla jednego mutexa zachowuje się identycznie jak `std::lock_guard`.
 obiektu — pominięcie tego powoduje wywołanie `std::terminate()`.
 Jest to częste źródło błędów, szczególnie gdy wyjątek przerwie normalny przepływ programu.
 
-`std::jthread` rozwiązuje ten problem: automatycznie wywołuje `join()` w destruktorze
-(analogicznie do RAII w blokadach mutexów):
+`std::jthread` rozwiązuje ten problem: w destruktorze automatycznie wywołuje najpierw
+`request_stop()` (patrz niżej), a potem `join()` — analogicznie do RAII w blokadach mutexów:
 ```cpp
 #include <thread>
 
@@ -6837,29 +7007,66 @@ int main()
 
 ##### Nowe prymitywy synchronizacji
 
-* `std::latch` — jednorazowa bariera: wątki czekają, aż licznik spadnie do zera,
+* `std::latch` (`<latch>`) — jednorazowa bariera: wątki czekają, aż licznik spadnie do zera,
   po czym bariera otwiera się na stałe. Przydatna do synchronizacji startu
   grupy wątków lub oczekiwania na zakończenie zestawu zadań.
 
-* `std::barrier` — bariera wielokrotnego użytku: wszystkie wątki czekają
+* `std::barrier` (`<barrier>`) — bariera wielokrotnego użytku: wszystkie wątki czekają
   aż każdy z nich dotrze do punktu synchronizacji, po czym wszystkie ruszają dalej.
   Przydatna w algorytmach iteracyjnych, gdzie każda iteracja musi być
   ukończona przez wszystkie wątki przed rozpoczęciem następnej.
 
-* `std::semaphore` — uogólniony licznik dostępu: pozwala ograniczyć liczbę wątków
+* `std::counting_semaphore` (`<semaphore>`) — uogólniony licznik dostępu: pozwala ograniczyć liczbę wątków
   mogących jednocześnie wykonywać dany fragment kodu.
   `std::binary_semaphore` to uproszczona wersja dla wartości 0/1.
 
+Przykład z `std::latch` — wątek główny czeka, aż trzech pracowników skończy zadanie:
+```cpp
+#include <latch>
+#include <thread>
+#include <vector>
+
+std::latch zatrzask(3); // czeka na trzy sygnały
+
+void pracownik()
+{
+    // ... praca ...
+    zatrzask.count_down(); // zmniejsza licznik o 1
+}
+
+int main()
+{
+    std::vector<std::jthread> watki;
+
+    for (int i = 0; i < 3; ++i)
+    {
+        watki.emplace_back(pracownik);
+    }
+
+    zatrzask.wait(); // czeka, aż licznik spadnie do zera
+}
+```
+
 ***
 
-#### Uzupełnienie (C++20): ulepszenia atomików i futures
+#### Uzupełnienie (C++20): ulepszenia atomików
 
-C++20 wprowadza drobne rozszerzenia w obszarze wielowątkowości:
+C++20 wprowadza drobne rozszerzenia operacji atomowych:
 
 * `std::atomic` zyskuje operacje `wait()`, `notify_one()` i `notify_all()`,
   pozwalające wątkowi czekać na zmianę wartości atomowej bez użycia
   mutexa i zmiennej warunkowej — prostszy i wydajniejszy alternatywny
-  wzorzec dla prostych przypadków synchronizacji.
+  wzorzec dla prostych przypadków synchronizacji (to samo dotyczy `std::atomic_flag`, który dostał też `test()`),
+* `std::atomic_ref<T>` — atomowy „widok” zwykłej zmiennej: na czas jego życia dostęp do zmiennej
+  przez `atomic_ref` jest atomowy, choć sama zmienna nie jest typu `std::atomic`:
+```cpp
+int zwykla = 0;
+
+std::atomic_ref<int> atomowa(zwykla); // atomowy dostęp do zwykłej zmiennej
+atomowa++;                            // operacja atomowa
+```
+* `std::atomic<std::shared_ptr<T>>` i `std::atomic<std::weak_ptr<T>>` — patrz sekcja o inteligentnych wskaźnikach,
+* domyślny konstruktor `std::atomic<T>` inicjalizuje wartość (przed C++20 zmienna miała wartość nieokreśloną).
 
 ***
 
@@ -6912,10 +7119,13 @@ Dodatkowe narzędzia:
 * `std::make_tuple` — tworzy `std::tuple` z dedukcją typów,
 * `auto` ułatwia deklarację zmiennych przechowujących krotki,
 * `std::tie` tworzy krotki referencji do l‑value, co ułatwia rozpakowywanie krotek,
-* `std::ignore` pozwala pominąć elementy podczas rozpakowywania.
+* `std::ignore` pozwala pominąć elementy podczas rozpakowywania,
+* `std::tuple_cat` skleja kilka krotek w jedną,
+* `std::forward_as_tuple` tworzy krotkę referencji do przekazanych argumentów (z zachowaniem kategorii wartości).
 
 Przykład:
 ```cpp
+#include <iostream>
 #include <string>
 #include <tuple>
 
@@ -6979,9 +7189,17 @@ Ograniczenia wynikają z tego, że `constexpr` zależy od tego, czy wszystkie el
 
 #### Uzupełnienie (C++17/20/23)
 
-* **C++17** — krotki stały się w pełni `constexpr`; dodano strukturę wiązań (`auto [a, b] = krotka;`).  
-* **C++20** — krotki są kompatybilne z `std::ranges`.  
-* **C++23** — usprawniono dedukcję typów i integrację z `std::format`.
+* **C++17** — dedukcja argumentów szablonu klasy: `std::tuple k(1, 2.5, "a");` bez podawania typów.
+  Dodano też `std::apply` (wywołuje funkcję, przekazując elementy krotki jako argumenty),
+  `std::make_from_tuple` (tworzy obiekt z elementów krotki) oraz wiązania strukturalne (`auto [a, b, c] = krotka;`).
+  Większość operacji na krotkach jest `constexpr`:
+```cpp
+auto krotka = std::make_tuple(2, 3);
+int suma = std::apply([](int a, int b) { return a + b; }, krotka); // 5
+```
+* **C++20** — operatory porównań krotek są generowane z `operator<=>`.
+* **C++23** — pojęcie _tuple-like_: `std::pair`, `std::tuple`, `std::array` i `std::ranges::subrange`
+  można wzajemnie konstruować i przypisywać; `std::format` i `std::print` potrafią wypisywać `std::pair` i `std::tuple`.
 
 ***
 
@@ -7008,10 +7226,38 @@ Nowe klasy spełniają wszystkie wymagania kontenera i udostępniają metody tak
 
 Ta funkcja nie wymagała rozszerzeń rdzenia języka — jedynie niewielkiego rozszerzenia nagłówka `<functional>` oraz dodania `<unordered_set>` i `<unordered_map>`.
 
+Przykład użycia:
+```cpp
+#include <iostream>
+#include <string>
+#include <unordered_map>
+
+int main()
+{
+    std::unordered_map<std::string, int> wiek; // klucz: imię, wartość: wiek
+
+    wiek["Ala"] = 30;        // wstawienie (lub zmiana) elementu
+    wiek.insert({"Jan", 25}); // wstawienie pary klucz–wartość
+
+    auto it = wiek.find("Ala"); // średnio stały czas wyszukiwania
+    if (it != wiek.end())
+    {
+        std::cout << it->second << "\n"; // 30
+    }
+}
+```
+
+Własny typ może być kluczem, jeśli dostarczymy specjalizację `std::hash` oraz `operator==`.
+
 #### Uzupełnienie (C++17/20/23)
 
-* **C++17** — dodano `try_emplace`, `insert_or_assign` w mapach.
-* **C++23** — rozszerzono API o nowe operacje i poprawiono integrację z `std::expected`.
+* **C++17** — w mapach dodano `try_emplace` i `insert_or_assign`, a we wszystkich kontenerach asocjacyjnych
+  **uchwyty węzłów** (ang. _node handles_): `extract()` wyjmuje węzeł z kontenera bez kopiowania i bez dealokacji,
+  a `merge()` przenosi węzły z jednego kontenera do drugiego. Przez uchwyt można nawet zmienić klucz elementu.
+* **C++20** — `contains()` (sprawdza, czy klucz istnieje), `std::erase_if(kontener, predykat)`
+  oraz wyszukiwanie heterogeniczne (np. `find` z kluczem typu `std::string_view` w mapie z kluczem `std::string`,
+  bez tworzenia tymczasowego `std::string`; wymaga „przezroczystych” obiektów `hash` i `equal`).
+* **C++23** — heterogeniczne wersje `erase()` i `extract()`.
 
 ***
 
@@ -7022,10 +7268,23 @@ Poza tablicami mieszającymi do biblioteki dodano jeszcze dwa kontenery:
 * **`std::array`** — kontener o stałym rozmiarze, bardziej wydajny niż `std::vector` w scenariuszach, gdzie rozmiar jest znany i stały, a jednocześnie bezpieczniejszy i wygodniejszy w użyciu niż tablica w stylu C.
 * **`std::forward_list`** — lista jednokierunkowa, która zajmuje mniej pamięci niż dwukierunkowa `std::list`, gdy nie potrzebujemy iteracji dwukierunkowej.
 
+Przykład:
+```cpp
+#include <array>
+#include <forward_list>
+
+std::array<int, 3> tablica = { 1, 2, 3 };   // rozmiar jest częścią typu, elementy leżą w obiekcie (bez sterty)
+std::forward_list<int> lista = { 1, 2, 3 }; // brak size() i push_back — tylko push_front i insert_after
+lista.push_front(0);                        // lista: 0, 1, 2, 3
+```
+
 #### Uzupełnienie (C++17/20)
 
-* **C++17** — `std::array` stał się w pełni `constexpr`.  
-* **C++20** — `std::array` i `std::forward_list` współpracują z `std::ranges`.
+* **C++17** — dedukcja argumentów szablonu: `std::array a = { 1, 2, 3 };` (typ `std::array<int, 3>`);
+  funkcje dostępu (`operator[]`, `begin`, `data`) są `constexpr`.
+* **C++20** — `std::to_array` (tworzy `std::array` z tablicy w stylu C lub listy),
+  kolejne operacje `constexpr` (m.in. `fill`, `swap`) oraz `std::erase` i `std::erase_if`
+  dla `std::forward_list` i pozostałych kontenerów.
 
 ***
 
@@ -7041,7 +7300,10 @@ Funkcja `std::regex_search` służy do wyszukiwania, a `std::regex_replace` do o
 
 Przykład użycia `std::regex_iterator`:
 ```cpp
+#include <cstring>
+#include <iostream>
 #include <regex>
+#include <string>
 
 using std::cregex_iterator;
 using std::regex;
@@ -7054,7 +7316,8 @@ regex re(wzorzec); // rzuca wyjątek przy niepoprawnym wzorcu
 const char* tekst = "Unseen University - Ankh-Morpork";
 
 // Użyj regex_iterator, aby zidentyfikować wszystkie słowa w 'tekst' rozdzielone znakami z 'wzorzec'.
-for (cregex_iterator iter(tekst, tekst + strlen(tekst), re); iter != re.end(); ++iter)
+// Iterator skonstruowany domyślnie (cregex_iterator()) oznacza koniec dopasowań.
+for (cregex_iterator iter(tekst, tekst + std::strlen(tekst), re); iter != cregex_iterator(); ++iter)
 {
     string dopasowanie = iter->str();
     std::cout << dopasowanie << std::endl;
@@ -7064,11 +7327,15 @@ for (cregex_iterator iter(tekst, tekst + strlen(tekst), re); iter != re.end(); +
 Nagłówek `<regex>` nie wymaga modyfikacji istniejących nagłówków ani rozszerzeń rdzenia języka.
 W systemach POSIX wyrażenia regularne są też dostępne przez bibliotekę C (`<regex.h>`), ale implementacje i interfejsy różnią się od C++ `<regex>`.
 
-#### Uzupełnienie (C++17/20/23)
+#### Uzupełnienie: `<regex>` w praktyce
 
-* **C++17** — poprawiono wydajność i stabilność implementacji `<regex>` (wiele kompilatorów dopiero wtedy zaczęło mieć w pełni działające regexy).
-* **C++20** — dodano `constexpr` dla części operacji na `std::regex_constants`.
-* **C++23** — trwają prace nad ujednoliceniem zachowania `<regex>` między kompilatorami (nie jest to część standardu, ale praktyczna uwaga).
+Biblioteka `<regex>` nie zmieniła się istotnie od C++11 — standardy C++14, C++20 i C++23 nie wprowadziły do niej nowych możliwości.
+Warto znać jej ograniczenia:
+
+* implementacje `std::regex` są zwykle **wolne** (wolniejsze od wyspecjalizowanych bibliotek, takich jak RE2 czy PCRE),
+  a przy bardzo długich danych wejściowych mogą wyczerpać stos; w kodzie krytycznym wydajnościowo często sięga się po inne rozwiązania,
+* C++17 dodał flagę `std::regex_constants::multiline` (znaki `^` i `$` dopasowują granice linii),
+* dla typów `char8_t`, `char16_t` i `char32_t` standard nie dostarcza cech (`regex_traits`) — biblioteka działa z `char` i `wchar_t`.
 
 ***
 
@@ -7129,6 +7396,13 @@ std::unique_ptr<int> b = std::move(a); // a jest teraz nullptr, b jest właścic
 Używaj `unique_ptr` jako domyślnego wyboru — jest lekki
 (taki sam narzut jak surowy wskaźnik) i jednoznaczny.
 
+`unique_ptr` ma też wersję dla tablic (`std::unique_ptr<int[]>`, zwalniana przez `delete[]`)
+i pozwala podać własny _deleter_ (funkcję zwalniającą), co przydaje się dla zasobów innych niż pamięć:
+```cpp
+// Plik zostanie zamknięty automatycznie przy wyjściu z zakresu.
+std::unique_ptr<std::FILE, int(*)(std::FILE*)> plik(std::fopen("dane.txt", "r"), &std::fclose);
+```
+
 ***
 
 #### `std::shared_ptr` — własność współdzielona
@@ -7145,8 +7419,9 @@ b.reset();                  // b rezygnuje z własności — licznik == 1
 // gdy a wyjdzie z zakresu — licznik == 0, obiekt zostaje zwolniony
 ```
 
-`shared_ptr` jest cięższy niż `unique_ptr` — wymaga dodatkowej alokacji
-dla licznika referencji. Używaj go tylko gdy rzeczywiście potrzebujesz
+`shared_ptr` jest cięższy niż `unique_ptr` — przechowuje licznik referencji w osobnym bloku
+kontrolnym (przy `std::make_shared` blok i obiekt są alokowane razem), a operacje na liczniku są atomowe.
+Używaj go tylko gdy rzeczywiście potrzebujesz
 współdzielonej własności.
 
 ***
@@ -7159,18 +7434,19 @@ bez przejmowania własności i bez wpływania na licznik referencji.
 Rozwiązuje problem **cyklicznych referencji** — gdy dwa obiekty trzymają
 `shared_ptr` do siebie nawzajem, licznik nigdy nie spada do zera i pamięć wycieknie:
 ```cpp
-struct Węzeł
+struct Wezel
 {
-    std::shared_ptr<Węzeł> nastepny;  // silna referencja
-    std::weak_ptr<Węzeł> poprzedni;  // słaba — nie blokuje zwolnienia
+    std::shared_ptr<Wezel> nastepny;  // silna referencja
+    std::weak_ptr<Wezel> poprzedni;   // słaba — nie blokuje zwolnienia
 };
 ```
 
 Przed użyciem `weak_ptr` trzeba sprawdzić czy obiekt jeszcze istnieje:
 ```cpp
-std::weak_ptr<int> slaby = shared;
+std::shared_ptr<int> wspolny = std::make_shared<int>(7);
+std::weak_ptr<int> slaby = wspolny; // nie zwiększa licznika referencji
 
-if (auto ptr = slaby.lock()) // lock() zwraca shared_ptr lub nullptr
+if (auto ptr = slaby.lock()) // lock() zwraca shared_ptr — pusty, jeśli obiekt został już zniszczony
 {
     std::cout << *ptr;
 } // ptr wyszedł z zakresu — tymczasowa własność zwolniona
@@ -7182,8 +7458,8 @@ if (auto ptr = slaby.lock()) // lock() zwraca shared_ptr lub nullptr
 
 * **C++14** — dodano `std::make_unique`. Zawsze preferuj `make_unique`
   i `make_shared` nad bezpośrednim `new` — są bezpieczniejsze i często wydajniejsze.
-* **C++17** — poprawiono integrację `std::shared_ptr` z tablicami (`shared_ptr<T[]>`),
-  ujednolicając zachowanie z `unique_ptr<T[]>`.
+* **C++17** — `std::shared_ptr<T[]>` obsługuje tablice (zwalnia je przez `delete[]` i ma `operator[]`),
+  podobnie jak `unique_ptr<T[]>`.
 
 ***
 
@@ -7197,8 +7473,11 @@ auto ptr2 = std::make_shared<int[5]>();    // tablica 5 int-ów (rozmiar w typie
 ptr[0] = 42;
 ```
 
-Przed C++20 `std::shared_ptr` obsługiwał tablice, ale `std::make_shared` nie —
-trzeba było używać `std::shared_ptr<int[]>(new int[10])`.
+Przed C++20 `std::make_shared` nie obsługiwał tablic — trzeba było pisać
+`std::shared_ptr<int[]>(new int[10])` (C++17) albo podawać własny deleter `[](int* p) { delete[] p; }` (C++11/14).
+
+C++20 dodaje też `std::make_unique_for_overwrite` i `std::make_shared_for_overwrite` — tworzą obiekt
+z **domyślną inicjalizacją** (bez zerowania wartości), co przydaje się przy dużych buforach, które i tak zaraz zostaną zapisane.
 
 ***
 
@@ -7241,6 +7520,7 @@ na surowy wskaźnik `T*`.
 Przydatne przy pisaniu generycznego kodu operującego na wskaźnikach:
 ```cpp
 #include <memory>
+#include <vector>
 
 auto up = std::make_unique<int>(42);
 int* raw = std::to_address(up);         // unique_ptr → surowy wskaźnik
@@ -7320,14 +7600,29 @@ int losowa1 = generator();            // Wygeneruj liczbę 0..99
 int losowa2 = rozklad(silnik);        // Alternatywny sposób generowania
 ```
 
+> **Uwaga:** silnik skonstruowany domyślnie ma zawsze to samo ziarno, więc przy każdym uruchomieniu
+> programu wygeneruje **tę samą** sekwencję liczb. Aby uzyskać różne sekwencje, zainicjalizuj silnik
+> losową wartością z `std::random_device` (źródło entropii dostarczane przez system):
+> ```cpp
+> std::random_device urzadzenie;      // źródło „prawdziwej” losowości (zależne od platformy)
+> std::mt19937 silnik(urzadzenie());  // ziarno pochodzi z losowej wartości
+> ```
+> Dostępne są także gotowe aliasy silników (`std::mt19937_64`, `std::minstd_rand`, `std::default_random_engine`)
+> oraz `std::seed_seq` do inicjalizacji silnika wieloma wartościami.
+
 > **Wskazówka praktyczna:** nowy mechanizm pozwala wybrać odpowiedni silnik i rozkład do konkretnego zastosowania (np. symulacje, gry, statystyka), zamiast polegać na jednej, nieokreślonej implementacji `rand`.
 
-#### Uzupełnienie (C++14/17/20/23)
+#### Uzupełnienie (C++14/17/20)
 
-* **C++14** — dodano `std::shuffle` oparty na silnikach `<random>`.
-* **C++17** — poprawiono deterministyczność i stabilność implementacji.
-* **C++20** — część rozkładów i silników stała się `constexpr`.
-* **C++23** — trwają prace nad rozszerzeniem API generatorów (niektóre kompilatory już implementują propozycje).
+* **C++14** — `std::random_shuffle` (oparty na `rand`) oznaczono jako przestarzały (usunięty w C++17).
+  Zastępuje go `std::shuffle` z C++11, który korzysta z silników z `<random>`:
+```cpp
+std::vector<int> v = { 1, 2, 3, 4, 5 };
+std::shuffle(v.begin(), v.end(), silnik); // tasowanie z użyciem silnika
+```
+* **C++17** — dodano `std::sample`: losuje n elementów z zakresu, bez powtórzeń.
+* **C++20** — pojęcie `std::uniform_random_bit_generator` (wymagania wobec silników) oraz
+  warianty algorytmów w przestrzeni `std::ranges` (`std::ranges::shuffle`, `std::ranges::sample`).
 
 ***
 
@@ -7360,13 +7655,13 @@ int main()
     int i = 0;
 
     g(funkcja, i);
-    // Instancjacja: 'g<void(int&), int>'
+    // Instancjacja: 'g<void(*)(int&), int>' (typ funkcji rozpada się do wskaźnika)
     // W efekcie 'i' nie zostanie zmodyfikowane.
 
     std::cout << i << std::endl; // Wyjście -> 0
 
     g(funkcja, std::ref(i));
-    // Instancjacja: 'g<void(int&), reference_wrapper<int>>'
+    // Instancjacja: 'g<void(*)(int&), reference_wrapper<int>>'
     // W efekcie 'i' zostanie zmodyfikowane.
 
     std::cout << i << std::endl; // Wyjście -> 1
@@ -7375,27 +7670,27 @@ int main()
 
 Ta funkcjonalność została dodana do istniejącego nagłówka `<functional>` i nie wymagała zmian w rdzeniu języka.
 
-#### Uzupełnienie (C++14/17/20/23)
+Najczęstsze zastosowanie to przekazywanie referencji do `std::thread`, `std::bind` i `std::async`
+— wszystkie one domyślnie **kopiują** argumenty:
+```cpp
+void zwieksz(int& x)
+{
+    ++x;
+}
 
-**C++14**
+int licznik = 0;
+std::thread watek(zwieksz, std::ref(licznik)); // bez std::ref ten kod się nie skompiluje
+watek.join();                                   // licznik == 1
+```
 
-* `reference_wrapper` zyskał bardziej konsekwentne konwersje do `T&`.
-* `std::ref` i `std::cref` stały się częściowo `constexpr`.
+`reference_wrapper` pozwala też przechowywać referencje w kontenerach, np. `std::vector<std::reference_wrapper<int>>`
+(zwykłe referencje nie mogą być elementami kontenera).
 
-**C++17**
+#### Uzupełnienie (C++20)
 
-* `reference_wrapper` stał się **literalnym typem** (`constexpr`).
-* Można go używać w strukturach wiązań (`auto& [a, b] = ...;`).
-
-**C++20**
-
-* Wrappery referencji współpracują z `std::invoke` w kontekstach `constexpr`.
-* `std::invoke` stał się centralnym mechanizmem wywoływania obiektów funkcyjnych.
-
-**C++23**
-
-* Wrappery są szerzej akceptowane w algorytmach ranges.
-* Trwa integracja z `std::expected` i `std::function_ref`.
+* `std::reference_wrapper` obsługuje typy niekompletne, a jego konstruktory, konwersja oraz `std::ref` i `std::cref` są `constexpr`.
+* Dodano `std::unwrap_reference` i `std::unwrap_ref_decay` — metafunkcje zamieniające `reference_wrapper<T>` na `T&`
+  (tego samego rozpakowania używają `std::make_pair` i `std::make_tuple`).
 
 ***
 
@@ -7421,8 +7716,8 @@ using std::plus;
 function<int(int, int)> funkcja;
 
 plus<int> dodaj;
-// 'plus' zadeklarowano jako 'template <class T> T plus(T, T);'
-// więc 'dodaj' ma typ 'int dodaj(int x, int y)'.
+// 'plus<int>' to obiekt funkcyjny (funktor) z operatorem 'int operator()(int, int) const',
+// więc można go wywołać jak funkcję: dodaj(1, 2).
 
 funkcja = dodaj; // OK — parametry i typ zwracany są zgodne.
 
@@ -7456,27 +7751,34 @@ funkcja = funkcja2; // OK — parametry i typy zwracane są konwertowalne.
 
 Szablonowa klasa `function` została zdefiniowana w nagłówku `<functional>` bez potrzeby zmiany języka.
 
-#### Uzupełnienie (C++14/17/20/23)
-
-**C++14**
-
-* W wielu implementacjach pojawiło się `make_function` (nie w standardzie, ale popularne).
-* `std::function` lepiej współpracuje z lambdami niekopiowalnymi.
+#### Uzupełnienie (C++17/20/23/26)
 
 **C++17**
 
-* `std::function` korzysta z `std::invoke`, co ujednoliciło sposób wywoływania funkcji, metod i funktorów.
-* Poprawiono wydajność i semantykę przenoszenia.
+* Dodano dedukcję argumentów szablonu klasy: `std::function f = funkcja;` (typ jest wyznaczany z sygnatury).
+* Usunięto konstruktory przyjmujące alokator (`std::allocator_arg`).
+* Dodano `std::not_fn` — negację obiektu wywoływalnego (zastępuje `std::not1` i `std::not2`).
 
 **C++20**
 
-* `std::function` może być używany w kontekstach `constexpr` (częściowo zależne od implementacji).
-* Dodano `std::bind_front`, lżejszą alternatywę dla `std::bind`.
+* `std::bind_front` — lżejsza alternatywa dla `std::bind`; wiąże początkowe argumenty:
+```cpp
+auto dodajDziesiec = std::bind_front(std::plus<int>(), 10);
+int wynik = dodajDziesiec(5); // 15
+```
 
 **C++23**
 
-* Wprowadzono `std::function_ref` — lekki, niewłaścicielski wrapper na obiekty wywoływalne.
-* `std::function` zyskał lepszą integrację z ranges i `std::expected`.
+* `std::move_only_function` — jak `std::function`, ale przechowuje także obiekty **tylko do przenoszenia**
+  (np. lambdy przechwytujące `std::unique_ptr`) i obsługuje kwalifikatory `const`, `noexcept` oraz referencyjne.
+  Zwykły `std::function` wymaga, by obiekt wywoływalny był kopiowalny.
+* `std::bind_back` — odpowiednik `bind_front` wiążący końcowe argumenty.
+
+**C++26**
+
+* `std::copyable_function` — wersja `std::move_only_function` dla obiektów kopiowalnych (następca `std::function`).
+* `std::function_ref` — lekki, **niewłaścicielski** widok na obiekt wywoływalny (nie alokuje pamięci;
+  odpowiednik `std::string_view` dla funkcji).
 
 ***
 
@@ -7566,11 +7868,11 @@ Dzięki cechom typów można też wykonywać **transformacje typów** (np. usuwa
 **C++14**
 
 * Dodano wiele nowych traitsów, m.in. `std::is_final`, `std::is_null_pointer`.
-* Wprowadzono aliasy `_t` i `_v`, np. `std::remove_const_t<T>`, `std::is_integral_v<T>` — ogromne uproszczenie metaprogramowania.
+* Wprowadzono aliasy `_t`, np. `std::remove_const_t<T>` (zamiast `typename std::remove_const<T>::type`) — ogromne uproszczenie metaprogramowania.
 
 **C++17**
 
-* Wiele traitsów stało się `constexpr`.
+* Dodano zmienne szablonowe `_v`, np. `std::is_integral_v<T>` (zamiast `std::is_integral<T>::value`), alias `std::bool_constant` oraz m.in. `std::is_aggregate`.
 * Dodano `std::void_t`, kluczowy element nowoczesnego SFINAE.
 * Dodano `std::is_invocable`, `std::invoke_result`, `std::is_swappable`, `std::is_nothrow_swappable`.
 * Dodano **logiczne cechy typów**: `std::conjunction<T...>`, `std::disjunction<T...>`,
@@ -7592,13 +7894,15 @@ Dzięki cechom typów można też wykonywać **transformacje typów** (np. usuwa
 
 * Wprowadzenie **konceptów** (`std::integral`, `std::floating_point`, `std::regular`…) — w praktyce zastępują wiele klasycznych traitsów.
 * Dodano `std::type_identity` i `std::remove_cvref_t`.
-* Traitsy stały się szerzej dostępne w kontekstach `constexpr`.
+* Dodano m.in. `std::is_bounded_array`, `std::is_unbounded_array`, `std::is_nothrow_convertible`, `std::common_reference` i `std::unwrap_reference`.
+* `std::is_constant_evaluated()` pozwala sprawdzić, czy kod jest właśnie wykonywany w czasie kompilacji.
 
 **C++23**
 
-* Rozszerzono `std::is_scoped_enum`.
-* Dodano nowe narzędzia do detekcji typów w kontekście ranges i `std::expected`.
-* Traitsy są szerzej wykorzystywane w standardowych konceptach.
+* Dodano `std::is_scoped_enum` (czy typ jest wyliczeniem z zakresem, `enum class`), `std::is_implicit_lifetime`
+  oraz `std::reference_constructs_from_temporary` i `std::reference_converts_from_temporary`
+  (wykrywają związanie referencji z obiektem tymczasowym).
+* `std::aligned_storage` i `std::aligned_union` oznaczono jako przestarzałe (patrz sekcja o wyrównaniu).
 
 ***
 
@@ -7666,25 +7970,41 @@ W ten sposób `KalkulatorVer2<Zdezorientowany>` nie wymaga konwersji ani nie gen
 Różnica względem wersji TR1 polega na tym, że TR1 dopuszczał implementacje, które nie były w stanie określić typu wyniku w pewnych przypadkach.
 Dzięki wprowadzeniu `decltype` w C++11, wersja `std::result_of` w C++11 **musi** wyznaczać typ wyniku we wszystkich przypadkach.
 
-#### Uzupełnienie (C++14/17/20/23)
+#### Uzupełnienie (C++14/17/20)
 
 **C++14**
 
 * Dodano alias `std::result_of_t<T>`.
+* Dzięki dedukcji typu zwracanego (`auto`, `decltype(auto)`) wiele zastosowań `result_of` stało się zbędnych:
+```cpp
+template <class Arg>
+decltype(auto) operator()(Arg& a) const
+{
+    return element(a); // typ zwracany jest dedukowany z wyrażenia
+}
+```
 
 **C++17**
 
 * `std::result_of` zostało oznaczone jako **przestarzałe**.
-* Zastępuje je **`std::invoke_result`** i alias `std::invoke_result_t`.
+* Zastępuje je **`std::invoke_result`** i alias `std::invoke_result_t`:
+```cpp
+#include <type_traits>
+
+int podwoj(int x)
+{
+    return 2 * x;
+}
+
+// Typ zwracany wywołania podwoj(int) — czyli int.
+using Wynik = std::invoke_result_t<decltype(&podwoj), int>;
+static_assert(std::is_same_v<Wynik, int>);
+```
 
 **C++20**
 
 * `std::result_of` zostało **usunięte**.
 * Jedynym poprawnym sposobem określania typu zwracanego jest `std::invoke_result_t`.
-
-**C++23**
-
-* `invoke_result` jest szeroko stosowane w ranges i nowych algorytmach.
 
 ***
 
@@ -7705,7 +8025,8 @@ Standard **C++11** wprowadził zestaw zmian mających na celu poprawę zgodnośc
 #### Typy i makra
 
 * `long long` — typ całkowity gwarantowany co najmniej na 64 bity,
-* `__func__` — makro zwracające nazwę bieżącej funkcji.
+* `__func__` — predefiniowany identyfikator (nie makro) zawierający nazwę bieżącej funkcji,
+  tak jakby w funkcji zadeklarowano `static const char __func__[] = "nazwa";`.
 
 ***
 
@@ -7714,6 +8035,9 @@ Standard **C++11** wprowadził zestaw zmian mających na celu poprawę zgodnośc
 * `cstdbool` (odpowiednik `stdbool.h`),
 * `cstdint` (odpowiednik `stdint.h`),
 * `cinttypes` (odpowiednik `inttypes.h`).
+
+> **Uwaga:** `<cstdbool>` (podobnie jak `<cstdalign>`, `<ccomplex>` i `<ctgmath>`) nie wnosi w C++ niczego nowego
+> i został usunięty w C++20 (patrz sekcja o funkcjach usuniętych).
 
 ***
 
@@ -7776,9 +8100,27 @@ void f()
 
 ***
 
-### C++14 / C++20
+### C++20
 
-Brak zmian — C++14 i C++20 nie rozszerzały ani nie modyfikowały tej sekcji.
+#### Preprocesor
+
+* `__VA_OPT__(treść)` — w makrach wariadycznych treść jest wstawiana tylko wtedy, gdy lista `__VA_ARGS__`
+  nie jest pusta. Rozwiązuje to problem „zbędnego przecinka” przy wywołaniu makra bez dodatkowych argumentów:
+```cpp
+#define LOGUJ(format, ...) std::printf(format __VA_OPT__(,) __VA_ARGS__)
+
+LOGUJ("start\n");           // std::printf("start\n")           — bez zbędnego przecinka
+LOGUJ("wartosc: %d\n", 5);  // std::printf("wartosc: %d\n", 5)
+```
+
+* `__has_cpp_attribute(nazwa)` — sprawdza w preprocesorze, czy kompilator zna dany atrybut
+  (analogicznie do `__has_include` z C++17).
+
+***
+
+### C++14
+
+C++14 nie wprowadził zmian w tej sekcji.
 
 ***
 
@@ -7812,8 +8154,10 @@ Poniżej znajduje się uporządkowana lista zmian, z zaznaczeniem ewolucji w kol
 
 ### C++14
 
-Standard C++14 **nie wprowadził żadnych zmian** dotyczących elementów przestarzałych lub usuniętych w tej sekcji.
-Wszystkie pozycje z C++11 pozostały w tym samym stanie.
+C++14 nie zmienił statusu żadnej pozycji z C++11, ale:
+
+* oznaczył jako przestarzałą funkcję `std::random_shuffle` (zastępuje ją `std::shuffle` z C++11; usunięta w C++17),
+* usunął z biblioteki niebezpieczną funkcję `gets` z `<cstdio>` (nie kontroluje długości bufora; usunięto ją też z C11).
 
 ***
 
@@ -7821,7 +8165,8 @@ Wszystkie pozycje z C++11 pozostały w tym samym stanie.
 
 C++17 usuwa większość elementów oznaczonych jako przestarzałe w C++11:
 
-* Dynamiczne specyfikacje wyjątków (`throw(...)`) — **całkowicie usunięte** z języka.
+* Dynamiczne specyfikacje wyjątków (`throw(Typ)`) — **usunięte** z języka. Pusta specyfikacja `throw()`
+  została jeszcze jako przestarzały synonim `noexcept(true)` — usunięto ją dopiero w C++20.
 
 * `std::auto_ptr` — **usunięte**.
 
@@ -7838,6 +8183,19 @@ C++17 usuwa większość elementów oznaczonych jako przestarzałe w C++11:
   Były dziedzictwem standardu ISO 646 i praktycznie nieużywane we współczesnym kodzie.
   Kompilatory już od dawna obsługiwały je opcjonalnie.
 
+* `std::random_shuffle` — **usunięte** (zastępuje je `std::shuffle`).
+
+* `std::unexpected`, `std::set_unexpected` i `std::get_unexpected` — **usunięte** razem z dynamicznymi specyfikacjami wyjątków.
+
+* Operator `++` dla typu `bool` — **usunięty** (w C++03 zapis `bool b = false; ++b;` był dozwolony).
+
+* Konstruktory `std::function` przyjmujące alokator — **usunięte**.
+
+W C++17 oznaczono też jako **przestarzałe** m.in.: `std::iterator` (klasę bazową dla iteratorów),
+`std::uncaught_exception`, `std::result_of`, `std::is_literal_type`, `std::shared_ptr::unique()`,
+`std::get_temporary_buffer`, nagłówek `<codecvt>` (z `std::wstring_convert`)
+oraz nagłówki `<ccomplex>`, `<cstdalign>`, `<cstdbool>` i `<ctgmath>`.
+
 ***
 
 ### C++20
@@ -7850,10 +8208,11 @@ C++17 usuwa większość elementów oznaczonych jako przestarzałe w C++11:
   - złożonych wyrażeń z `volatile` (`v++`, `--v`; w C++20 także przypisania złożone,
     np. `v += 1` — zamiast tego `v = v + 1`),
   - parametrów funkcji i typów zwracanych oznaczonych `volatile`,
-  - specjalizacji szablonów dla typów `volatile`.
+  - wiązań strukturalnych oznaczonych `volatile`.
 
-  `volatile` pozostaje dozwolony dla zmiennych lokalnych i jako kwalifikator
-  wskaźnika — głównie dla kodu niskopoziomowego (rejestry sprzętowe, sygnały).
+  `volatile` pozostaje w pełni dozwolony dla zmiennych (także lokalnych i składowych)
+  oraz zwykłych odczytów i zapisów (`v = 1;`, `x = v;`) — głównie dla kodu niskopoziomowego
+  (rejestry sprzętowe, sygnały).
   W praktyce do synchronizacji wątków zawsze należy używać `std::atomic`,
   a nie `volatile`.
 
@@ -7866,20 +8225,28 @@ C++17 usuwa większość elementów oznaczonych jako przestarzałe w C++11:
   są wbudowanymi słowami kluczowymi, a `<ccomplex>` i `<ctgmath>` jedynie dołączały
   `<complex>` oraz `<cmath>`.
 
-* **Pusta specyfikacja wyjątków `throw()`** — usunięta (w C++17 była jeszcze dozwolona
-  jako synonim `noexcept(true)`). Należy używać `noexcept`.
+* **Pusta specyfikacja wyjątków `throw()`** — usunięta (w C++17 była już przestarzała, ale jeszcze
+  dozwolona jako synonim `noexcept(true)`). Należy używać `noexcept`.
 
 * **Usunięte elementy biblioteki** (przestarzałe od C++17):
   - `std::uncaught_exception` — zamiast tego `std::uncaught_exceptions`,
   - `std::raw_storage_iterator`,
   - `std::is_literal_type` (oraz `std::is_literal_type_v`),
-  - `std::result_of` — zamiast tego `std::invoke_result`.
+  - `std::result_of` — zamiast tego `std::invoke_result`,
+  - `std::get_temporary_buffer` i `std::return_temporary_buffer`,
+  - `std::shared_ptr::unique()`,
+  - składowe `std::allocator`: `address`, `construct`, `destroy`, `max_size`.
 
 * **Niejawne przechwytywanie `this` przez `[=]`** w lambdach — przestarzałe; należy pisać jawnie
   `[=, this]` lub `[=, *this]`.
 
 * **`std::is_pod`** (oraz `std::is_pod_v`) — przestarzałe; zamiast tego `std::is_trivial`
   i `std::is_standard_layout`.
+
+* **Porównania i arytmetyka na różnych typach wyliczeniowych** (np. `Kolor::Czerwony == Rozmiar::Maly`
+  albo `kolor + rozmiar`) — przestarzałe.
+
+* **`std::rel_ops`** — przestarzałe; zastępuje je `operator<=>`.
 
 * **Przecinek w indeksowaniu** — wyrażenie `a[b, c]` (operator przecinek wewnątrz nawiasów kwadratowych)
   zostało oznaczone jako **przestarzałe**. W C++23 ten zapis zyskuje nowe znaczenie
@@ -7894,7 +8261,7 @@ C++23 przynosi niewiele nowych usunięć, za to porządkuje kilka starych deprec
 **Usunięte:**
 
 * wsparcie dla garbage collectora (`std::declare_reachable`, `std::get_pointer_safety`
-  i pokrewne — patrz sekcja o atrybutach i zbieraniu śmieci),
+  i pokrewne — patrz sekcja „Pozwolenie na implementacje z automatycznym zbieraniem śmieci”),
 * **łączenie literałów napisowych o różnych kodowaniach** (np. `L"a" u"b"`) — takie
   mieszane łączenie było dotąd warunkowo wspierane i zostało usunięte,
 * **niekodowalne i wieloznakowe literały szerokie** (np. szeroki literał znakowy zawierający
