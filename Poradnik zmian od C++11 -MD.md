@@ -3516,6 +3516,8 @@ jest automatycznie korutyną.
 
 Korutyna jako generator nieskończonej sekwencji liczb:
 ```cpp
+#include <iostream>
+#include <ranges>
 #include <generator> // C++23 — w C++20 wymaga własnej implementacji
 
 std::generator<int> liczby_naturalne()
@@ -3581,8 +3583,84 @@ C++20 dostarcza tylko **niskopoziomowe mechanizmy** (`co_await`, `co_yield`,
 Wysokopoziomowe typy jak `Task<T>` czy `Generator<T>` muszą być
 dostarczone przez bibliotekę lub napisane przez programistę.
 
-> `std::generator<T>` jest dostępny dopiero od C++23
-> W C++20 można używać np. cppcoro lub własnej implementacji
+> `std::generator<T>` jest dostępny dopiero od C++23 (patrz niżej).
+> W C++20 można używać np. cppcoro lub własnej implementacji.
+
+***
+
+##### (C++23): `std::generator`
+
+Napisanie własnego typu zwracanego przez korutynę (z typem `promise_type`) wymaga kilkudziesięciu linii kodu.
+Dlatego C++23 dodaje gotowy **generator** — `std::generator<T>` (nagłówek `<generator>`). To korutyna synchroniczna,
+która **leniwie** produkuje kolejne wartości za pomocą `co_yield`. Sam generator jest **zakresem**
+(spełnia `std::ranges::input_range` i `std::ranges::view`), więc działa w pętli `for` oraz z widokami i algorytmami z `<ranges>`:
+```cpp
+#include <generator>
+#include <iostream>
+#include <ranges>
+
+// Nieskończony ciąg Fibonacciego — każda wartość jest liczona dopiero na żądanie.
+std::generator<unsigned long long> fibonacci()
+{
+    unsigned long long a = 0;
+    unsigned long long b = 1;
+
+    while (true)
+    {
+        co_yield a;                  // zawieś korutynę i przekaż 'a' do pętli
+        auto nastepna = a + b;
+        a = b;
+        b = nastepna;
+    }
+}
+
+int main()
+{
+    for (auto liczba : fibonacci() | std::views::take(10))
+    {
+        std::cout << liczba << ' ';  // 0 1 1 2 3 5 8 13 21 34
+    }
+}
+```
+
+**Delegowanie do innego generatora.** Wyrażenie `co_yield std::ranges::elements_of(zakres)` przekazuje odbiorcy wszystkie elementy zakresu
+(zwykle innego generatora). Ułatwia to funkcje rekurencyjne, np. przechodzenie drzewa:
+```cpp
+struct Wezel
+{
+    int wartosc;
+    const Wezel* lewy;
+    const Wezel* prawy;
+};
+
+// Przechodzenie drzewa binarnego w kolejności rosnącej (in-order).
+std::generator<int> przejdz(const Wezel* wezel)
+{
+    if (wezel == nullptr)
+    {
+        co_return;                                              // koniec sekwencji
+    }
+
+    co_yield std::ranges::elements_of(przejdz(wezel->lewy));    // wszystkie wartości z lewego poddrzewa
+    co_yield wezel->wartosc;                                    // wartość bieżącego węzła
+    co_yield std::ranges::elements_of(przejdz(wezel->prawy));   // wszystkie wartości z prawego poddrzewa
+}
+```
+Dzięki `elements_of` wartości z zagnieżdżonych generatorów trafiają prosto do odbiorcy,
+bez przekazywania ich przez każdy poziom rekurencji.
+
+**Reguły i pułapki:**
+
+* **Jednokrotne przejście** — generator jest zakresem jednokierunkowym (ang. _input range_) i można go tylko przenosić, nie kopiować.
+  Elementy odczytuje się raz; wywołanie `begin()` uruchamia korutynę do pierwszego `co_yield`. Nie da się zacząć od nowa — trzeba wywołać funkcję ponownie.
+* **Typ elementu** — `std::generator<T>` zwraca elementy jako `T&&`. Aby uniknąć kopiowania dużych obiektów, można zadeklarować referencję,
+  np. `std::generator<const std::string&>`.
+* **Parametry przekazuj przez wartość** — korutyna przechowuje swoje parametry w ramce, ale referencja do obiektu tymczasowego
+  przestaje być ważna, zanim generator ruszy. Referencyjne parametry korutyn są częstym źródłem błędów.
+* **Wyjątki** — wyjątek rzucony wewnątrz korutyny trafia do kodu, który iteruje po generatorze.
+* **Tylko `co_yield`** — generator jest synchroniczny, więc nie można w nim używać `co_await` (nie nadaje się do operacji asynchronicznych).
+
+Dostępny jest także `std::pmr::generator<T>`, który do alokacji ramki korutyny używa alokatora polimorficznego.
 
 ***
 
@@ -4281,7 +4359,7 @@ const char8_t* d = u8"\N{LATIN SMALL LETTER A WITH OGONEK}";   // „ą”
   więc znaki spoza ASCII w literałach i komentarzach mają jednoznaczne znaczenie
   (kompilatory nadal mogą wymagać odpowiedniej opcji, np. `/utf-8` w MSVC),
 * **identyfikatory według UAX #31** — nazwy zmiennych i funkcji mogą zawierać litery
-  z różnych alfabetów według reguł Unicode (`XID_Start` / `XID_Continue`), np. polskie znaki w nazwach,
+  z różnych alfabetów według reguł Unicode (`XID_Start` / `XID_Continue`), np. polskie znaki w nazwach (w przykładach tego poradnika nazwy zapisujemy jednak bez polskich znaków, dla przenośności),
 * **tablica `char` z literału `u8`** — poprawne jest `char napis[] = u8"ala";`
   (od C++20 `u8"..."` ma typ `const char8_t[]`, co wcześniej utrudniało takie przypisanie),
 * **`wchar_t`** — wymagania wobec tego typu dopasowano do praktyki kompilatorów.
