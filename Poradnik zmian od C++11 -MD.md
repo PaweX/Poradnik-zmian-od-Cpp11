@@ -6655,6 +6655,12 @@ loguj("Wartość: {}", 42);       // OK
 // loguj("Wartość: {}", 1, 2);  // błąd kompilacji: za dużo argumentów
 ```
 
+**Pozostałe zmiany w `std::format` (C++23):**
+
+* można formatować typy, których operacja formatowania nie jest `const` (np. niektóre widoki z `<ranges>`, jak wynik `std::views::filter`),
+* szerokość pola (`{:10}`) jest liczona według szerokości znaków Unicode — znaki „szerokie” (np. chińskie) zajmują dwie kolumny,
+* znakiem wypełnienia (`{:*^10}`) może być dowolny znak Unicode, także zapisywany w UTF-8 na wielu bajtach.
+
 ***
 
 #### (C++23): nowe widoki i algorytmy zakresów
@@ -6727,9 +6733,9 @@ auto polaczone = slowa | std::views::join_with(',') | std::ranges::to<std::strin
 
 ##### Nowe algorytmy
 
-* `std::ranges::fold_left(zakres, wartośćPoczątkowa, operacja)` — „złożenie” zakresu (odpowiednik `std::accumulate`; jest też `fold_right`),
-* `std::ranges::contains(zakres, wartość)` — czy zakres zawiera wartość,
-* `std::ranges::find_last(zakres, wartość)` — ostatnie wystąpienie wartości,
+* `std::ranges::fold_left(zakres, wartośćPoczątkowa, operacja)` — „złożenie” zakresu (odpowiednik `std::accumulate`; są też `fold_right` oraz `fold_left_first` i `fold_right_last`, które nie wymagają wartości początkowej),
+* `std::ranges::contains(zakres, wartość)` — czy zakres zawiera wartość (`contains_subrange` — czy zawiera podzakres),
+* `std::ranges::find_last(zakres, wartość)` — ostatnie wystąpienie wartości (są też `find_last_if` i `find_last_if_not`),
 * `std::ranges::starts_with` i `std::ranges::ends_with` — czy zakres zaczyna się (kończy) innym zakresem,
 * `std::ranges::iota`, `std::ranges::shift_left` i `std::ranges::shift_right` — wersje znanych algorytmów działające na zakresach.
 ```cpp
@@ -6747,7 +6753,21 @@ auto reszta = std::ranges::find_last(v, 3);                // podzakres od ostat
   (np. `std::vector{1, 2, 3} | std::views::reverse`),
 * `std::cbegin()` i pokrewne zawsze zwracają **stałe** iteratory, także dla widoków (np. `std::span`),
 * `std::ranges::split_view` z C++20 został przemianowany na `lazy_split_view`, a `std::views::split` zwraca teraz nowy `split_view`
-  (prostszy w użyciu, ale wymaga zakresu co najmniej jednokierunkowego).
+  (prostszy w użyciu, ale wymaga zakresu co najmniej jednokierunkowego),
+* `std::const_iterator`, `std::basic_const_iterator` i `std::make_const_iterator` — iteratory tylko do odczytu (używa ich m.in. `std::views::as_const`),
+* `std::ranges::range_adaptor_closure` — klasa bazowa (wzorzec CRTP) do pisania **własnych adapterów** używanych z operatorem `|`.
+
+##### Poprawki mechanizmów z C++20
+
+C++20 wprowadził `<ranges>` dość szybko, więc C++23 naprawia także kilka jego wad:
+
+* widok nie musi już mieć konstruktora domyślnego (z konceptu `std::ranges::view` usunięto `default_initializable`) — widoki mogą więc przechowywać np. lambdy z przechwyceniami,
+* adaptery zakresów działają z typami **tylko do przenoszenia** (ang. _move-only_),
+* wiele widoków (m.in. `take_view` i `drop_view`) jest _borrowed_, gdy ich zakres bazowy jest _borrowed_ — algorytmy mogą wtedy zwrócić z nich iterator zamiast `std::ranges::dangling`,
+* `views::join` działa także dla zakresów, których elementami są widoki zwracane przez wartość (np. wynik `views::transform`),
+* `std::ranges::istream_view` został naprawiony; dodano `std::views::istream<T>`,
+* iteratory spełniające koncepty z `<iterator>` (np. iteratory widoku `zip`) można przekazywać do klasycznych algorytmów (`std::sort`, `std::find` itd.),
+  nawet jeśli nie spełniają dawnych wymagań dla iteratorów.
 
 ***
 
@@ -7040,7 +7060,9 @@ if (!plik.is_open())
 * `std::exchange` ma warunkowe `noexcept`,
 * `std::barrier` ma doprecyzowane gwarancje dotyczące wykonania kroku kończącego fazę,
 * koncepty porównań (`std::equality_comparable_with` i pokrewne) obsługują typy tylko do przenoszenia (ang. _move-only_),
-* użytkownik nie może specjalizować `std::allocator_traits`.
+* użytkownik nie może specjalizować `std::allocator_traits`,
+* `std::reference_wrapper` ma specjalizację `std::basic_common_reference`, więc `std::common_reference_t` z jego udziałem może być referencją,
+* dla `std::pmr` dodano aliasy `std::pmr::stacktrace` i `std::pmr::generator` (z alokatorem polimorficznym).
 
 ***
 
