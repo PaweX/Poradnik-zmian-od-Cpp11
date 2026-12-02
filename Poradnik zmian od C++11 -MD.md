@@ -4359,7 +4359,7 @@ const char8_t* d = u8"\N{LATIN SMALL LETTER A WITH OGONEK}";   // „ą”
   więc znaki spoza ASCII w literałach i komentarzach mają jednoznaczne znaczenie
   (kompilatory nadal mogą wymagać odpowiedniej opcji, np. `/utf-8` w MSVC),
 * **identyfikatory według UAX #31** — nazwy zmiennych i funkcji mogą zawierać litery
-  z różnych alfabetów według reguł Unicode (`XID_Start` / `XID_Continue`), np. polskie znaki w nazwach (w przykładach tego poradnika nazwy zapisujemy jednak bez polskich znaków, dla przenośności),
+  z różnych alfabetów według reguł Unicode (`XID_Start` / `XID_Continue`), np. polskie znaki w nazwach (w przykładach tego poradnika nazwy zostały jednak napisane bez polskich znaków, dla przenośności),
 * **tablica `char` z literału `u8`** — poprawne jest `char napis[] = u8"ala";`
   (od C++20 `u8"..."` ma typ `const char8_t[]`, co wcześniej utrudniało takie przypisanie),
 * **`wchar_t`** — wymagania wobec tego typu dopasowano do praktyki kompilatorów.
