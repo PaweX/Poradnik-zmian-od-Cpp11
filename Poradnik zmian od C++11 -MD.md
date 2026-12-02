@@ -5703,6 +5703,23 @@ Dotyczy to m.in. `std::vector`, `std::string`, `std::array` oraz większości al
 z `<algorithm>` — pod warunkiem, że nie wykonują operacji niedozwolonych w `constexpr`
 (np. operacji na plikach czy wątkach).
 
+
+##### Uzupełnienie (C++23): `allocate_at_least`
+
+Alokator często musi przydzielić **więcej** pamięci niż zażądano (np. z powodu rozmiaru bloku), ale `allocate(n)` nie
+informuje o tej nadwyżce. C++23 dodaje `allocate_at_least(n)`, która zwraca wskaźnik **oraz** liczbę elementów,
+które faktycznie się zmieściły. Kontenery (np. `std::vector`, `std::string`) mogą dzięki temu wykorzystać nadwyżkę jako dodatkową pojemność:
+```cpp
+std::allocator<int> alokator;
+
+// Prosimy o miejsce na co najmniej 10 elementów.
+auto wynik = alokator.allocate_at_least(10);
+// wynik.ptr   — wskaźnik na przydzieloną pamięć,
+// wynik.count — liczba elementów, które faktycznie się zmieszczą (>= 10).
+
+alokator.deallocate(wynik.ptr, wynik.count); // zwalniamy tyle, ile przydzielono
+```
+
 ***
 
 #### (C++17): `std::string_view`
@@ -5780,6 +5797,49 @@ std::string_view niebezpieczne()
 **Zalecenie:** używaj `std::string_view` jako typ parametru funkcji wszędzie tam,
 gdzie wcześniej używałeś `const std::string&` i nie potrzebujesz własności nad danymi.
 
+
+##### (C++23): `contains`, `resize_and_overwrite` i inne zmiany w napisach
+
+**`contains()`** — `std::string` i `std::string_view` mają wreszcie metodę sprawdzającą, czy napis zawiera fragment
+(przyjmuje `char`, `std::string_view` lub `const char*`). Zastępuje niewygodne porównanie `find(...) != npos`:
+```cpp
+std::string tekst = "Ala ma kota";
+
+if (tekst.contains("kota"))   // C++23
+{
+    // ...
+}
+
+// Wcześniej:
+if (tekst.find("kota") != std::string::npos)
+{
+    // ...
+}
+```
+
+**`resize_and_overwrite()`** — `resize(n)` zapełnia nowe znaki zerami, co jest marnotrawstwem, gdy za chwilę
+i tak zapiszemy tam dane (np. funkcją z biblioteki C). Nowa metoda przekazuje do funkcji wskaźnik na bufor
+i maksymalny rozmiar; funkcja zapisuje dane i **zwraca liczbę zapisanych znaków**, która staje się nowym rozmiarem napisu:
+```cpp
+#include <cstdio>
+#include <string>
+
+std::string tekst;
+
+tekst.resize_and_overwrite(32, [](char* dane, std::size_t pojemnosc)
+{
+    // snprintf zapisuje wynik bezpośrednio w buforze napisu — bez wcześniejszego zerowania.
+    return static_cast<std::size_t>(std::snprintf(dane, pojemnosc, "x = %d", 42));
+});
+// tekst == "x = 42", tekst.size() == 6
+```
+
+Pozostałe zmiany:
+
+* `std::string(nullptr)` i `std::string_view(nullptr)` są teraz **usunięte** — błąd kompilacji zamiast niezdefiniowanego zachowania w czasie działania,
+* `substr()` wywołane na obiekcie tymczasowym (r-wartości) może wykorzystać jego pamięć zamiast kopiować: `std::move(duzyNapis).substr(0, 5)`,
+* `std::string_view` ma jawny konstruktor z zakresu ciągłego (np. `std::vector<char>`): `std::string_view widok(wektorZnakow);`.
+
 ***
 
 #### (C++17): `std::optional`
@@ -5841,6 +5901,50 @@ b.value_or(0);  // 0
 
 > **Uwaga:** `std::optional<T&>` (opcjonalna referencja) jest niedozwolone.
 > Użyj `std::optional<std::reference_wrapper<T>>` jeśli naprawdę potrzebujesz.
+
+
+##### (C++23): operacje monadyczne
+
+Wynik funkcji zwracającej `std::optional` często trzeba przekazać do kolejnej takiej funkcji,
+a każda z nich może zwrócić „brak wartości”. W C++17 kończyło się to zagnieżdżonymi `if`.
+C++23 dodaje trzy funkcje składowe, które pozwalają zapisać taki ciąg kroków w jednym wyrażeniu:
+
+* `and_then(f)` — jeśli `optional` ma wartość, wywołuje `f(wartość)` (funkcja `f` sama zwraca `optional`)
+  i zwraca jej wynik; jeśli jest pusty — zwraca pusty `optional`,
+* `transform(f)` — jeśli ma wartość, wywołuje `f(wartość)` (zwykła funkcja) i pakuje wynik w `optional`;
+  jeśli jest pusty — zwraca pusty `optional`,
+* `or_else(f)` — jeśli jest **pusty**, wywołuje `f()` (zwraca `optional`); jeśli ma wartość — zwraca go bez zmian.
+
+```cpp
+struct Uzytkownik
+{
+    std::string imie;
+    std::optional<std::string> email; // użytkownik może nie mieć adresu e-mail
+};
+
+std::optional<Uzytkownik> znajdzUzytkownika(int id); // zwraca pusty optional, gdy nie ma takiego id
+
+// C++17 — zagnieżdżone sprawdzanie:
+std::size_t dlugoscAdresu = 0;
+auto uzytkownik = znajdzUzytkownika(1);
+if (uzytkownik && uzytkownik->email)
+{
+    dlugoscAdresu = uzytkownik->email->size();
+}
+
+// C++23 — ciąg operacji; pierwszy brak wartości przerywa cały łańcuch:
+std::size_t dlugosc = znajdzUzytkownika(1)
+    .and_then([](const Uzytkownik& u) { return u.email; })              // optional<Uzytkownik> -> optional<string>
+    .transform([](const std::string& adres) { return adres.size(); })   // optional<string> -> optional<size_t>
+    .value_or(0);                                                       // brak wartości na dowolnym etapie -> 0
+
+// or_else: wartość zastępcza, gdy użytkownika nie znaleziono
+auto gosc = znajdzUzytkownika(99).or_else([]
+{
+    return std::optional<Uzytkownik>{ Uzytkownik{ "gosc", std::nullopt } };
+});
+```
+Te same trzy operacje (plus `transform_error`) ma `std::expected` — patrz sekcja o `std::expected` poniżej.
 
 ***
 
@@ -6310,6 +6414,31 @@ uint32_t bits = std::bit_cast<uint32_t>(f);
 bool ujemna = (bits >> 31) & 1; // true
 ```
 
+
+##### Uzupełnienie (C++23): `std::start_lifetime_as`
+
+`std::bit_cast` **kopiuje** bajty do nowego obiektu. Czasem chcemy jednak traktować bufor (np. wczytany z pliku lub sieci)
+jako gotowy obiekt, bez kopiowania. Zwykłe `reinterpret_cast` formalnie jest tu niezdefiniowanym zachowaniem —
+w buforze nie ma żadnego obiektu tego typu, więc nie zaczął się jego czas życia.
+
+`std::start_lifetime_as<T>(wskaźnik)` (nagłówek `<memory>`) mówi kompilatorowi: „w tym miejscu pamięci **istnieje** obiekt typu `T`”
+i zwraca poprawny wskaźnik `T*`. Działa dla typów o niejawnym czasie życia (ang. _implicit-lifetime types_) —
+w praktyce prostych struktur bez konstruktorów i destruktorów (można to sprawdzić cechą `std::is_implicit_lifetime`):
+```cpp
+struct Naglowek
+{
+    std::uint32_t identyfikator;
+    std::uint32_t rozmiar;
+};
+
+alignas(Naglowek) std::byte bufor[sizeof(Naglowek)]; // bajty wczytane z pliku
+// ... wczytanie danych do bufora ...
+
+// Bufor staje się obiektem Naglowek — bez kopiowania i bez niezdefiniowanego zachowania.
+Naglowek* naglowek = std::start_lifetime_as<Naglowek>(bufor);
+```
+Dla tablic obiektów służy `std::start_lifetime_as_array<T>(wskaźnik, liczba)`.
+
 ***
 
 #### (C++20): Operacje bitowe (`<bit>`)
@@ -6353,6 +6482,26 @@ std::rotr(b, 1);   // 0b1101'0000 — rotacja w prawo o 1 (uwaga: przykład pogl
 
 Wszystkie funkcje działają tylko dla typów całkowitych **bez znaku**
 i są `constexpr`.
+
+
+##### Uzupełnienie (C++23): `std::byteswap` i `std::endian`
+
+Różne procesory zapisują liczby wielobajtowe w innej kolejności bajtów (ang. _endianness_):
+**little-endian** (najmłodszy bajt pierwszy — x86, ARM) lub **big-endian** (najstarszy pierwszy — np. protokoły sieciowe).
+Kolejność bieżącej platformy sprawdza `std::endian` (C++20, nagłówek `<bit>`),
+a odwrócenie kolejności bajtów w liczbie całkowitej — `std::byteswap` (C++23):
+```cpp
+#include <bit>
+#include <cstdint>
+
+std::uint32_t liczba = 0x12345678;
+std::uint32_t odwrocona = std::byteswap(liczba); // 0x78563412
+
+if (std::endian::native == std::endian::little)
+{
+    // ta platforma jest little-endian
+}
+```
 
 ***
 
@@ -6440,9 +6589,9 @@ for (int x : v | std::views::filter([](int n){ return n % 2 == 0; })
 }
 ```
 
-C++23 rozszerza `std::ranges` o nowe widoki i algorytmy, m.in.:
-`std::views::zip`, `std::views::enumerate`, `std::views::chunk`,
-`std::views::slide`, `std::views::join_with`, `std::ranges::fold_left`.
+C++23 rozszerza `std::ranges` o wiele nowych widoków i algorytmów
+(`std::views::zip`, `std::views::enumerate`, `std::ranges::to` i inne) — patrz sekcja
+„(C++23): nowe widoki i algorytmy zakresów” poniżej.
 
 ***
 
@@ -6463,17 +6612,435 @@ std::string liczba = std::format("{:.2f}", 3.14159);
 Format jest sprawdzany **w czasie kompilacji** — błędna specyfikacja formatu
 to błąd kompilacji, a nie błąd wykonania.
 
-**C++23 rozszerza `std::format` o:**
-* `std::print` i `std::println` — bezpośrednie wypisywanie sformatowanego tekstu
-  bez `std::cout << std::format(...)`,
-* formatowanie zakresów i kontenerów (`std::vector`, `std::map` itd.) bez ręcznego iterowania,
-* formatowanie krotek i par.
+##### (C++23): `std::print`, `std::println` i formatowanie zakresów
 
+**`std::print` i `std::println`** (nagłówek `<print>`) wypisują sformatowany tekst bezpośrednio, bez pośredniego `std::string`.
+`println` dodaje na końcu znak nowej linii:
 ```cpp
-// C++23
-std::println("Wektor: {}", std::vector<int>{1, 2, 3});
-// Wypisze: Wektor: [1, 2, 3]
+#include <print>
+
+std::println("Witaj, {}! Masz {} lat.", "Ania", 30);    // na standardowe wyjście
+std::print(stderr, "Błąd: {}\n", "brak pliku");         // na dowolny strumień C (FILE*)
+std::println(std::cerr, "Wartość: {}", 3.14);           // także na strumień C++ (wymaga <iostream>)
+std::println();                                         // sama nowa linia
 ```
+Zalety w porównaniu z `std::cout << std::format(...)`: krótszy zapis, mniejszy narzut oraz poprawne wypisywanie
+tekstu Unicode w terminalach (m.in. w systemie Windows).
+
+**Formatowanie zakresów, krotek i par.** Kontenery, pary i krotki można teraz wypisać bez ręcznej pętli:
+```cpp
+std::vector<int> v = { 1, 2, 3 };
+std::println("{}", v);                           // [1, 2, 3]
+std::println("{}", std::make_pair(1, "a"));      // (1, "a")
+std::println("{}", std::map<int, char>{ { 1, 'a' }, { 2, 'b' } }); // {1: 'a', 2: 'b'}
+```
+Wygląd wyniku zmienia się specyfikatorami:
+
+* `{:n}` — bez nawiasów otaczających: `1, 2, 3`,
+* `{::02x}` — specyfikator **elementów** po drugim dwukropku (tu: szesnastkowo, min. 2 cyfry): `[01, 0a]`,
+* `{:?}` — format diagnostyczny: napis w cudzysłowie ze znakami specjalnymi zapisanymi jako sekwencje (`"a\tb"`).
+
+Dodatkowo `std::format` potrafi wypisać `std::thread::id` i `std::stacktrace`.
+
+**Własne funkcje opakowujące.** Typ `std::format_string<Argumenty...>` sprawdza napis formatu w czasie kompilacji
+(w C++23 dostępna jest też publiczna nazwa `std::basic_format_string`):
+```cpp
+template <typename... Argumenty>
+void loguj(std::format_string<Argumenty...> format, Argumenty&&... argumenty)
+{
+    std::println("[LOG] {}", std::format(format, std::forward<Argumenty>(argumenty)...));
+}
+
+loguj("Wartość: {}", 42);       // OK
+// loguj("Wartość: {}", 1, 2);  // błąd kompilacji: za dużo argumentów
+```
+
+***
+
+#### (C++23): nowe widoki i algorytmy zakresów
+
+C++20 dostarczył szkielet biblioteki `<ranges>` (patrz wyżej), ale zabrakło w nim wielu codziennych narzędzi.
+C++23 je uzupełnia. Wszystkie przykłady zakładają `#include <ranges>`, `<algorithm>` i `<vector>`.
+
+##### Zamiana zakresu na kontener — `std::ranges::to`
+
+W C++20 wynik potoku (widok) był leniwy i nie dało się go po prostu zapisać do kontenera — trzeba było pisać pętlę z `push_back`.
+`std::ranges::to` zamienia dowolny zakres na kontener:
+```cpp
+std::vector<int> v = { 1, 2, 3, 4, 5, 6 };
+
+// Widok -> std::vector<int>
+auto parzyste = v | std::views::filter([](int n) { return n % 2 == 0; })
+                  | std::ranges::to<std::vector>();     // {2, 4, 6}
+```
+Kontenery można też tworzyć z zakresu bezpośrednio (znacznik `std::from_range`) i uzupełniać go metodami
+`append_range()`, `insert_range()` oraz `assign_range()`:
+```cpp
+std::vector<int> kopia(std::from_range, parzyste); // konstrukcja z zakresu
+kopia.append_range(parzyste);                       // dopisanie zakresu na końcu
+```
+
+##### Łączenie i numerowanie elementów
+
+* `std::views::zip(a, b, ...)` — łączy kilka zakresów w jeden; elementem jest krotka elementów (wiązania strukturalne działają),
+* `std::views::enumerate` — dołącza do każdego elementu jego indeks,
+* `std::views::cartesian_product(a, b)` — wszystkie pary (iloczyn kartezjański),
+* `std::views::adjacent<N>` (i `pairwise` dla N = 2) — okno N sąsiednich elementów jako krotka.
+```cpp
+std::vector<int> liczby = { 1, 2, 3 };
+std::vector<std::string> nazwy = { "a", "b", "c" };
+
+for (auto [liczba, nazwa] : std::views::zip(liczby, nazwy))   // 1a 2b 3c
+{
+    std::cout << liczba << nazwa << ' ';
+}
+
+for (auto [indeks, wartosc] : liczby | std::views::enumerate) // 0:1 1:2 2:3
+{
+    std::cout << indeks << ':' << wartosc << ' ';
+}
+
+for (auto [a, b] : std::views::cartesian_product(std::vector{ 1, 2 }, std::vector{ 'x', 'y' })) // 1x 1y 2x 2y
+{
+    std::cout << a << b << ' ';
+}
+```
+
+##### Dzielenie i łączenie zakresów
+
+* `std::views::chunk(n)` — dzieli na kawałki po `n` elementów (ostatni może być krótszy),
+* `std::views::slide(n)` — „przesuwane okno” długości `n`,
+* `std::views::stride(n)` — co `n`-ty element,
+* `std::views::chunk_by(warunek)` — dzieli tam, gdzie warunek dla sąsiednich elementów przestaje być prawdziwy,
+* `std::views::join_with(separator)` — skleja zakresy, wstawiając separator,
+* `std::views::repeat(wartość, n)` — `n` kopii wartości.
+```cpp
+std::vector<int> v = { 1, 2, 3, 4, 5 };
+
+for (auto kawalek : v | std::views::chunk(2)) { /* {1,2}  {3,4}  {5} */ }
+for (auto okno : v | std::views::slide(3))    { /* {1,2,3}  {2,3,4}  {3,4,5} */ }
+for (int x : v | std::views::stride(2))       { /* 1  3  5 */ }
+
+std::vector<std::string> slowa = { "a", "b", "c" };
+auto polaczone = slowa | std::views::join_with(',') | std::ranges::to<std::string>(); // "a,b,c"
+```
+
+##### Nowe algorytmy
+
+* `std::ranges::fold_left(zakres, wartośćPoczątkowa, operacja)` — „złożenie” zakresu (odpowiednik `std::accumulate`; jest też `fold_right`),
+* `std::ranges::contains(zakres, wartość)` — czy zakres zawiera wartość,
+* `std::ranges::find_last(zakres, wartość)` — ostatnie wystąpienie wartości,
+* `std::ranges::starts_with` i `std::ranges::ends_with` — czy zakres zaczyna się (kończy) innym zakresem,
+* `std::ranges::iota`, `std::ranges::shift_left` i `std::ranges::shift_right` — wersje znanych algorytmów działające na zakresach.
+```cpp
+std::vector<int> v = { 1, 2, 3, 4, 5 };
+
+int suma = std::ranges::fold_left(v, 0, std::plus<>());   // 15
+bool jest = std::ranges::contains(v, 3);                   // true
+auto reszta = std::ranges::find_last(v, 3);                // podzakres od ostatniej trójki: {3, 4, 5}
+```
+
+##### Pozostałe zmiany
+
+* `std::views::as_const` i `std::views::as_rvalue` — widok z elementami tylko do odczytu lub traktowanymi jak r-wartości (do przenoszenia),
+* `std::ranges::owning_view` — widok, który **jest właścicielem** zakresu; dzięki temu potok można zastosować na obiekcie tymczasowym
+  (np. `std::vector{1, 2, 3} | std::views::reverse`),
+* `std::cbegin()` i pokrewne zawsze zwracają **stałe** iteratory, także dla widoków (np. `std::span`),
+* `std::ranges::split_view` z C++20 został przemianowany na `lazy_split_view`, a `std::views::split` zwraca teraz nowy `split_view`
+  (prostszy w użyciu, ale wymaga zakresu co najmniej jednokierunkowego).
+
+***
+
+#### (C++23): `std::expected`
+
+##### Problem: jak zwracać błędy?
+
+C++03 i C++11 oferowały kilka sposobów zgłaszania błędów, a każdy z nich ma wady:
+
+* **wyjątki** — dobre dla sytuacji naprawdę wyjątkowych, ale kosztowne, a z sygnatury funkcji nie widać, że coś może rzucić,
+* **kody błędów** (np. zwracany `int` lub `errno`) — łatwo je zignorować, a wynik trzeba oddawać parametrem wyjściowym,
+* **`std::optional`** (C++17) — informuje, że wyniku nie ma, ale nie mówi **dlaczego**.
+
+C++23 dodaje `std::expected<T, E>` (nagłówek `<expected>`): obiekt, który zawiera **albo** oczekiwaną wartość typu `T`,
+**albo** błąd typu `E`. Błąd staje się częścią sygnatury funkcji i nie da się go przypadkiem pominąć.
+
+##### Podstawy użycia
+
+Wartość tworzymy zwykłym `return`, błąd — przez `std::unexpected`:
+```cpp
+#include <expected>
+#include <string>
+
+std::expected<double, std::string> podziel(double a, double b)
+{
+    if (b == 0.0)
+    {
+        return std::unexpected("dzielenie przez zero");  // błąd
+    }
+
+    return a / b;                                        // wartość
+}
+
+auto wynik = podziel(10, 4);
+
+if (wynik)                          // czy zawiera wartość? (jak w std::optional)
+{
+    std::cout << *wynik << "\n";    // 2.5
+}
+
+auto blad = podziel(1, 0);
+
+if (!blad)
+{
+    std::cout << blad.error() << "\n";   // dzielenie przez zero
+}
+```
+
+Najważniejsze funkcje składowe:
+
+* `has_value()` lub `operator bool` — czy jest wartość,
+* `*w` i `w->` — dostęp do wartości (niezdefiniowane zachowanie, gdy jest błąd),
+* `value()` — dostęp do wartości z kontrolą: rzuca `std::bad_expected_access<E>`, gdy jest błąd,
+* `error()` — dostęp do błędu (niezdefiniowane zachowanie, gdy jest wartość),
+* `value_or(x)` — wartość albo `x`, gdy jest błąd.
+
+Dla funkcji, które nie zwracają wyniku, a mogą się nie powieść, służy `std::expected<void, E>`.
+
+##### Operacje monadyczne
+
+Tak jak w `std::optional` (patrz wyżej), można łączyć kroki w łańcuch; pierwszy błąd przerywa dalsze przetwarzanie:
+
+* `and_then(f)` — dla wartości wywołuje `f(wartość)` (zwraca `expected`),
+* `transform(f)` — dla wartości zamienia ją funkcją `f`,
+* `or_else(f)` — dla błędu wywołuje `f(błąd)` (np. próba naprawy),
+* `transform_error(f)` — zamienia typ lub treść błędu.
+```cpp
+#include <charconv>
+#include <string_view>
+
+std::expected<int, std::string> wczytajLiczbe(std::string_view tekst)
+{
+    int wartosc = 0;
+    auto [wskaznik, kod] = std::from_chars(tekst.data(), tekst.data() + tekst.size(), wartosc);
+
+    if (kod != std::errc() || wskaznik != tekst.data() + tekst.size())
+    {
+        return std::unexpected("to nie jest liczba: " + std::string(tekst));
+    }
+
+    return wartosc;
+}
+
+auto wynik = wczytajLiczbe("21")
+    .transform([](int x) { return x * 2; })                                  // 42
+    .and_then([](int x) -> std::expected<int, std::string>
+    {
+        if (x > 100)
+        {
+            return std::unexpected("wartość za duża");
+        }
+        return x;
+    })
+    .or_else([](const std::string& blad) -> std::expected<int, std::string>
+    {
+        std::cout << "błąd: " << blad << "\n";   // wykona się tylko przy błędzie
+        return 0;                                // wartość zastępcza
+    });
+```
+
+##### Kiedy używać?
+
+* **`std::expected`** — błędy **spodziewane i częste** (wczytywanie danych, parsowanie, walidacja, operacje na plikach), gdy wywołujący ma zdecydować, co dalej,
+* **`std::optional`** — gdy powód braku wyniku nie ma znaczenia (np. „nie znaleziono”),
+* **wyjątki** — sytuacje naprawdę wyjątkowe i błędy, których nie da się sensownie obsłużyć lokalnie.
+
+***
+
+#### (C++23): `std::mdspan`
+
+`std::span` (patrz wyżej) opisuje ciągły obszar pamięci jako **jednowymiarową** sekwencję. `std::mdspan` (nagłówek `<mdspan>`)
+robi to samo dla danych **wielowymiarowych**: jest niewłaścicielskim widokiem, który „układa” płaską pamięć w macierz, tablicę 3D itd.
+
+Dotychczasowe rozwiązania miały wady: tablice `int[3][4]` mają rozmiar stały w czasie kompilacji, `std::vector<std::vector<int>>`
+rozprasza dane w pamięci, a ręczne indeksowanie `dane[w * kolumny + k]` łatwo pomylić.
+```cpp
+#include <iostream>
+#include <mdspan>
+#include <vector>
+
+int main()
+{
+    // Jedna ciągła tablica sześciu liczb, oglądana jako macierz 2 wiersze × 3 kolumny.
+    std::vector<int> dane = { 1, 2, 3,
+                              4, 5, 6 };
+
+    std::mdspan macierz(dane.data(), 2, 3); // wymiary podane w czasie działania; typy zostaną wydedukowane
+
+    macierz[1, 2] = 60; // C++23: wielowymiarowy operator[] (wiersz 1, kolumna 2 -> dane[5])
+
+    for (std::size_t w = 0; w < macierz.extent(0); ++w)       // extent(0) — liczba wierszy
+    {
+        for (std::size_t k = 0; k < macierz.extent(1); ++k)   // extent(1) — liczba kolumn
+        {
+            std::cout << macierz[w, k] << ' ';
+        }
+        std::cout << '\n';
+    }
+}
+```
+
+`std::mdspan<T, Wymiary, Układ, Akcesor>` ma cztery parametry szablonu:
+
+* **wymiary** (ang. _extents_) — `std::dextents<std::size_t, 2>` (oba wymiary znane dopiero w czasie działania)
+  lub `std::extents<std::size_t, 2, 3>` (wymiary stałe, znane w czasie kompilacji; można je mieszać),
+* **układ** (ang. _layout_) — jak indeksy zamieniają się na adres: `std::layout_right` (domyślny, wierszami — jak w C i C++),
+  `std::layout_left` (kolumnami — jak w Fortranie) i `std::layout_stride` (dowolne kroki),
+* **akcesor** — sposób dostępu do elementów (rzadko zmieniany).
+
+Dzięki parametryzacji jeden algorytm może pracować na danych z różnych bibliotek (np. obliczeniowych) bez kopiowania.
+C++26 doda `std::submdspan` — wycinanie podmacierzy.
+
+***
+
+#### (C++23): kontenery płaskie (`std::flat_map`, `std::flat_set`)
+
+Kontenery asocjacyjne `std::map` i `std::set` są zbudowane z drzew: każdy element leży w osobnym węźle w innym miejscu pamięci.
+Procesor źle radzi sobie z takim „skakaniem” po pamięci. C++23 dodaje **kontenery płaskie** (ang. _flat containers_),
+które trzymają elementy w **posortowanych, ciągłych tablicach** (domyślnie `std::vector`):
+
+* `std::flat_map` i `std::flat_multimap` (nagłówek `<flat_map>`),
+* `std::flat_set` i `std::flat_multiset` (nagłówek `<flat_set>`).
+
+Interfejs jest taki jak w `std::map` i `std::set`:
+```cpp
+#include <flat_map>
+#include <iostream>
+#include <string>
+
+int main()
+{
+    std::flat_map<std::string, int> wiek; // klucze i wartości w dwóch posortowanych wektorach
+
+    wiek["Ala"] = 30;
+    wiek["Jan"] = 25;
+    wiek.insert({ "Ewa", 41 });
+
+    for (const auto& [imie, lata] : wiek)  // iteracja w kolejności kluczy: Ala, Ewa, Jan
+    {
+        std::cout << imie << ": " << lata << '\n';
+    }
+}
+```
+
+Różnice w stosunku do drzew:
+
+| | `std::map` / `std::set` | `std::flat_map` / `std::flat_set` |
+|---|---|---|
+| Wyszukiwanie i iteracja | wolniejsze (węzły w różnych miejscach pamięci) | szybsze (dane ciągłe, dobry użytek z pamięci podręcznej) |
+| Zużycie pamięci | duże (narzut na każdy węzeł) | małe |
+| Wstawianie i usuwanie | szybkie (`O(log n)`) | wolne (`O(n)` — trzeba przesunąć elementy) |
+| Iteratory i referencje | stabilne po wstawieniu | **unieważniane** po wstawieniu i usunięciu |
+
+Dobrze nadają się do danych, które są często **czytane**, a rzadko zmieniane (słowniki, tablice konfiguracyjne).
+Jeśli dane są już posortowane i bez duplikatów, można je wstawić jednym krokiem, przekazując znacznik `std::sorted_unique`.
+Zamiast `std::vector` można podać inny kontener sekwencyjny (np. `std::deque`) jako parametr szablonu.
+
+***
+
+#### (C++23): ślad stosu (`std::stacktrace`)
+
+Gdy program kończy się błędem, często najważniejsze pytanie brzmi: **jakie funkcje były wtedy wywołane?** C++23 dodaje nagłówek `<stacktrace>`,
+który pozwala zapisać **ślad stosu** (ang. _stack trace_) — listę funkcji, które doprowadziły do bieżącego miejsca:
+```cpp
+#include <iostream>
+#include <stacktrace>
+
+void zglosBlad()
+{
+    // Zapisuje bieżący stos wywołań (od tej funkcji w głąb).
+    std::stacktrace slad = std::stacktrace::current();
+
+    for (const auto& wpis : slad)   // każdy wpis to jedna ramka stosu
+    {
+        std::cout << wpis.description()                 // nazwa funkcji
+                  << " (" << wpis.source_file()         // plik źródłowy
+                  << ":" << wpis.source_line() << ")\n"; // numer linii
+    }
+
+    // Albo od razu cały ślad:
+    // std::cout << slad << '\n';
+}
+```
+
+Uwagi praktyczne:
+
+* nazwy plików i numery linii są dostępne tylko, gdy program skompilowano z **informacjami debugowymi** (np. `-g`),
+* niektóre implementacje wymagają dodatkowej biblioteki przy linkowaniu (w GCC: `-lstdc++exp`, w starszych wersjach `-lstdc++_libbacktrace`),
+* zapisanie śladu kosztuje, więc nie robi się tego w gorących pętlach; typowe zastosowanie to logowanie błędów i zgłaszanie wyjątków,
+* `std::stacktrace` można wypisać strumieniem lub przez `std::format`; istnieje też `std::pmr::stacktrace` z własnym alokatorem.
+
+***
+
+#### (C++23): drobne rozszerzenia biblioteki
+
+##### `std::invoke_r`
+
+`std::invoke` (C++17) wywołuje dowolny obiekt wywoływalny. `std::invoke_r<R>` robi to samo, ale **konwertuje wynik** do wskazanego typu `R`:
+```cpp
+double wynik = std::invoke_r<double>([](int a, int b) { return a + b; }, 1, 2); // int 3 -> double 3.0
+```
+
+##### Więcej funkcji `constexpr`
+
+C++23 dodaje `constexpr` do kolejnych elementów biblioteki: `std::optional` i `std::variant` (w tym operacji monadycznych), `std::unique_ptr`,
+`std::bitset`, całkowitoliczbowych `std::to_chars` i `std::from_chars`, porównania `std::type_info`
+oraz części funkcji z `<cmath>` i `<cstdlib>` (tych, które nie ustawiają `errno`, np. `std::abs`, `std::floor`, `std::fmod`).
+```cpp
+constexpr int funkcja()
+{
+    auto wskaznik = std::make_unique<int>(42); // C++23: unique_ptr w funkcji constexpr
+    return *wskaznik;
+}
+
+static_assert(funkcja() == 42);
+```
+
+##### `<spanstream>` — strumienie na gotowym buforze
+
+`std::ispanstream`, `std::ospanstream` i `std::spanstream` to strumienie tekstowe, które czytają z gotowego bufora i zapisują do niego
+(przekazanego jako `std::span`) — **bez alokacji pamięci i bez kopiowania**, w przeciwieństwie do `std::stringstream`:
+```cpp
+#include <spanstream>
+
+char bufor[64];
+std::ospanstream wyjscie{ std::span<char>{ bufor } };
+
+wyjscie << "wartosc: " << 42;
+
+auto zapisane = wyjscie.span();   // std::span<char> obejmujący zapisany tekst: "wartosc: 42"
+```
+
+##### Tryb wyłączny dla plików
+
+Do trybów otwarcia plików dodano flagę `std::ios::noreplace` (odpowiednik flagi `"x"` z języka C): otwarcie się **nie powiedzie**,
+jeśli plik już istnieje. Chroni to przed przypadkowym nadpisaniem:
+```cpp
+std::ofstream plik("dane.txt", std::ios::out | std::ios::noreplace);
+
+if (!plik.is_open())
+{
+    // plik już istnieje (lub nie dało się go utworzyć)
+}
+```
+
+##### Pozostałe zmiany (w skrócie)
+
+* `std::stack` i `std::queue` można konstruować z pary iteratorów,
+* `std::span` i `std::string_view` są **trywialnie kopiowalne**,
+* `std::exchange` ma warunkowe `noexcept`,
+* `std::barrier` ma doprecyzowane gwarancje dotyczące wykonania kroku kończącego fazę,
+* koncepty porównań (`std::equality_comparable_with` i pokrewne) obsługują typy tylko do przenoszenia (ang. _move-only_),
+* użytkownik nie może specjalizować `std::allocator_traits`.
 
 ***
 
@@ -7562,6 +8129,45 @@ void funkcjaC(Ptr p)
 
 Przed C++20 uzyskanie surowego wskaźnika z różnych typów wymagało różnych metod
 (`.get()`, `.data()`, `&*it`) — `std::to_address` **ujednolica ten wzorzec**.
+
+***
+
+#### Uzupełnienie (C++23): `std::out_ptr` i `std::inout_ptr`
+
+Funkcje z bibliotek C często zwracają zasób **przez wskaźnik wyjściowy** (`T**`). Z inteligentnym wskaźnikiem trzeba wtedy
+użyć surowego wskaźnika pośredniego i pamiętać o `reset()` — łatwo o wyciek. C++23 (nagłówek `<memory>`) dodaje adaptery,
+które robią to automatycznie:
+
+* `std::out_ptr(wskaźnik)` — dla funkcji, która **zapisuje** nowy zasób w wskaźniku wyjściowym,
+* `std::inout_ptr(wskaźnik)` — dla funkcji, która najpierw **zwalnia** dotychczasowy zasób, a potem zapisuje nowy (jak `realloc`).
+```cpp
+struct Polaczenie;                                  // typ nieprzezroczysty z biblioteki C
+
+int polacz(const char* adres, Polaczenie** wynik);  // zapisuje wskaźnik w *wynik
+void rozlacz(Polaczenie* polaczenie);               // zwalnia zasób
+
+struct Rozlacznik                                   // deleter dla unique_ptr
+{
+    void operator()(Polaczenie* polaczenie) const
+    {
+        rozlacz(polaczenie);
+    }
+};
+
+std::unique_ptr<Polaczenie, Rozlacznik> polaczenie;
+
+// Przed C++23: surowy wskaźnik pośredni i ręczny reset().
+Polaczenie* surowy = nullptr;
+
+if (polacz("localhost", &surowy) == 0)
+{
+    polaczenie.reset(surowy);
+}
+
+// C++23: out_ptr tworzy tymczasowy obiekt konwertujący się do Polaczenie**;
+// po zakończeniu wywołania sam wykonuje reset().
+polacz("localhost", std::out_ptr(polaczenie));
+```
 
 ***
 
