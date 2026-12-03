@@ -2,7 +2,12 @@
 
 Niniejszy poradnik ma na celu przedstawienie i wyjaśnienie wszystkich istotnych zmian,
 jakie zaszły w języku C++ od czasów standardu C++03. Obecnie obejmuje on zmiany
-wprowadzone w C++11, C++14, C++17, C++20 oraz C++23.
+wprowadzone w C++11, C++14, C++17, C++20, C++23 oraz C++26.
+
+> **Uwaga o statusie C++26:** zakres funkcji C++26 został zamknięty w marcu 2026 (posiedzenie w Croydon). Pierwsze głosowanie ISO nad całym standardem
+> (październik 2026) zakończyło się odrzuceniem, głównie z powodu kontraktów; na posiedzeniu w listopadzie komitet zachował kontrakty i wprowadził
+> poprawki, a drugie głosowanie jeszcze trwa. Oznaczenie „C++26” opisuje więc stan niemal ostateczny, ale szczegóły mogą się jeszcze nieznacznie zmienić.
+> Większość nowości C++26 obsługuje dziś w pełni jedynie GCC 16 (kwiecień 2026).
 
 ## Cele projektowe C++11:
 
@@ -481,6 +486,55 @@ void f(const std::array<int, 3>& tablica)
                                                // C++23: poprawne — rozmiar zależy tylko od typu
 }
 ```
+
+###### Uzupełnienie (C++26): dalsze luzowanie ograniczeń `constexpr`
+
+C++26 kontynuuje przesuwanie granicy tego, co można wykonać w czasie kompilacji:
+
+* **Wyjątki.** Instrukcje `throw` i `try … catch` mogą wystąpić w obliczeniach stałych. Jeśli wyjątek zostanie przechwycony w trakcie obliczania,
+  wynik jest poprawny; jeśli wyjątek „ucieknie” poza obliczenie, jest ono po prostu niestałe (błąd kompilacji, gdy wymagano stałej):
+```cpp
+constexpr int bezpiecznie_dziel(int a, int b)
+{
+    try
+    {
+        if (b == 0)
+        {
+            throw std::invalid_argument("dzielenie przez zero");
+        }
+        return a / b;
+    }
+    catch (const std::invalid_argument&)
+    {
+        return 0;   // wyjątek obsłużony wewnątrz obliczenia — to jest dozwolone
+    }
+}
+
+static_assert(bezpiecznie_dziel(8, 2) == 4);
+static_assert(bezpiecznie_dziel(8, 0) == 0);   // C++26: poprawne; wcześniej throw w constexpr był zabroniony
+```
+  Dzięki temu w czasie kompilacji działają także kontenery i algorytmy biblioteki standardowej, które mogą zgłaszać wyjątki.
+* **Rzutowanie `void*` na wskaźnik innego typu** (`static_cast<T*>(wskaznik_void)`) — dozwolone, o ile wskaźnik pierwotnie wskazywał obiekt typu `T`.
+  Umożliwia to implementację w `constexpr` mechanizmów takich jak `std::any` czy `std::function` (wymazywanie typu).
+* **Placement `new`** (`new (adres) T(…)`) — dozwolony; wcześniej wolno było używać tylko `std::construct_at`.
+* **Dziedziczenie wirtualne** — klasy z wirtualnymi klasami bazowymi można tworzyć i wykorzystywać w czasie kompilacji.
+* **Wiązania strukturalne** mogą być `constexpr`: `constexpr auto [a, b] = std::pair{1, 2};`,
+  oraz można je wiązać z referencjami do obiektów stałych.
+* **Trywialne unie.** Unia zawierająca składowe z nietrywialnymi konstruktorami (np. `std::string`) ma teraz trywialny konstruktor i destruktor,
+  więc można jej użyć jako „surowego miejsca” na obiekt, który zostanie utworzony później, także w obliczeniach stałych:
+```cpp
+constexpr int f()
+{
+    union { int s[4]; };               // C++26: nienazwana unia jako miejsce na obiekty
+    new (&s[0]) int(1);                // początek życia obiektów przez placement new
+    new (&s[1]) int(2);
+    return s[0] + s[1];
+}
+
+static_assert(f() == 3);
+```
+
+> **Dostępność:** wyjątki w `constexpr` obsługuje GCC 16; pozostałe elementy zależą od wersji kompilatora.
 
 ***
 
@@ -2848,6 +2902,71 @@ Structured bindings działają dla:
 * typów z `std::tuple_size` i `std::get` (krotki, pary),
 * tablic C-stylowych o znanym rozmiarze.
 
+##### Uzupełnienie (C++26): paczki, atrybuty i warunki w wiązaniach strukturalnych
+
+C++26 dodaje trzy drobne, ale przydatne rozszerzenia.
+
+**Paczka w wiązaniu.** Jedno z wiązań może być paczką (`...nazwa`) i przejąć wszystkie pozostałe elementy.
+Pozwala to napisać funkcję generyczną, która rozkłada dowolną strukturę lub krotkę:
+```cpp
+template <typename T>
+void wypisz_wszystko(const T& obiekt)
+{
+    const auto& [...pola] = obiekt;           // pola to paczka: tyle nazw, ile elementów ma obiekt
+
+    ((std::cout << pola << " "), ...);        // wyrażenie składane (fold) po wszystkich polach
+    std::cout << "\n";
+}
+
+struct Punkt { int x; int y; };
+
+// wypisz_wszystko(Punkt{3, 7}) wypisze: 3 7
+// wypisz_wszystko(std::tuple{1, 2.5, 'a'}) wypisze: 1 2.5 a
+```
+Paczka może też stać na końcu, po nazwanych wiązaniach: `auto [pierwszy, ...reszta] = krotka;`.
+
+**Atrybuty przy pojedynczych wiązaniach.** Atrybut można dopisać do konkretnej nazwy, np. żeby wyciszyć ostrzeżenie o nieużywanej zmiennej:
+```cpp
+auto [x [[maybe_unused]], y] = pobierzPunkt();   // używamy tylko y; x nie wywoła ostrzeżenia
+```
+
+**Wiązanie jako warunek.** Deklarację wiązania strukturalnego można umieścić w warunku `if`, `while`, `for` czy `switch`
+— wynik jest konwertowany na `bool` w całości.
+```cpp
+#include <charconv>
+
+const char tekst[] = "123";
+int liczba = 0;
+
+// from_chars zwraca strukturę {wskaznik, kod_bledu}; w C++26 jej konwersja do bool oznacza "sukces"
+if (auto [koniec, kod] = std::from_chars(tekst, tekst + 3, liczba))
+{
+    std::cout << "Wczytano: " << liczba << "\n";    // wypisze 123
+}
+```
+Dodano do tego `explicit operator bool` dla `std::from_chars_result` i `std::to_chars_result`, dlatego powyższy zapis działa.
+
+##### Uzupełnienie (C++26): nazwa zastępcza `_`
+
+Często trzeba utworzyć zmienną, której nazwy nikt nie użyje — np. obiekt blokujący (`std::lock_guard`) albo element wiązania strukturalnego,
+który nas nie interesuje. Do C++23 trzeba było wymyślać unikatową nazwę, żeby uniknąć błędu „ponowna deklaracja”.
+C++26 pozwala użyć nazwy `_`, która może występować **wielokrotnie w tym samym zakresie**:
+```cpp
+std::mutex m1, m2;
+
+void praca()
+{
+    std::lock_guard _(m1);     // blokada pierwszego muteksu (nazwa nieistotna)
+    std::lock_guard _(m2);     // druga blokada — bez błędu "ponowna deklaracja _"
+
+    auto [x, _] = daj();       // interesuje nas tylko pierwszy element pary
+    auto [y, _] = daj();       // kolejne wiązanie z _ w tym samym zakresie — również poprawne
+}                              // blokady zwalniane są (w odwrotnej kolejności) przy wyjściu z funkcji
+```
+Nazwa `_` jest dozwolona dla zmiennych lokalnych, wiązań strukturalnych, przechwytywania z inicjalizatorem w lambdach
+(`[_ = ustaw()]`) oraz niestatycznych pól klas. Jeśli w zakresie są dwie takie deklaracje, **odwołanie** się do `_` jest błędem
+(kompilator nie wie, do której), więc nazwa służy tylko tam, gdzie wartość nie jest potrzebna. Kompilator nie ostrzega o nieużywaniu zmiennych o nazwie `_`.
+
 ***
 
 #### (C++17): Inicjalizatory w `if` i `switch`
@@ -3349,6 +3468,23 @@ void f(T x);
 
 Koncepty są preferowanym sposobem ograniczania szablonów w C++20 i nowszych.
 SFINAE nadal działa, ale w nowym kodzie jest wypierane przez koncepty (są czytelniejsze i dają lepsze komunikaty błędów).
+
+##### Uzupełnienie (C++26): dalsze zmiany w konceptach
+
+* **Koncepty i szablony zmiennych jako parametry szablonów szablonów.** Do C++23 parametrem szablonu mógł być typ, wartość
+  lub inny szablon **klasy** (ang. _template template parameter_), ale nie koncept ani szablon zmiennej.
+  C++26 to dopuszcza, więc można napisać szablon, który przyjmuje koncept jako argument:
+```cpp
+// Szablon przyjmujący koncept (warunek na typ) jako parametr
+template <template <typename> concept Warunek, typename T>
+constexpr bool spelnia = Warunek<T>;
+
+static_assert(spelnia<std::integral, int>);       // int spełnia std::integral
+static_assert(!spelnia<std::integral, double>);   // double nie spełnia
+```
+* **Kolejność ograniczeń z wyrażeniami składanymi.** Kompilator porównuje ograniczenia, żeby wybrać „bardziej wyspecjalizowaną”
+  funkcję. Wcześniej ograniczenia zawierające wyrażenia składane (`(... && Koncept<Typy>)`) nie były w tym porównaniu rozumiane
+  i prowadziły do niejednoznaczności; C++26 poprawia tę regułę, więc przeciążenia, które intuicyjnie powinny być uporządkowane, są wybierane poprawnie.
 
 ***
 
@@ -3993,6 +4129,318 @@ Taki obiekt funkcyjny bez stanu jest tańszy w wywołaniu (nie przekazuje wskaź
 i łatwiej go zoptymalizować. Podobnie jak w przypadku lambd `static` (patrz wyżej), jest to użyteczne
 przy obiektach funkcyjnych przekazywanych do algorytmów.
 
+#### (C++26): Refleksja (reflection)
+
+**Refleksja** to możliwość zadawania programowi pytań o niego samego: jakie wartości ma to wyliczenie,
+jakie pola ma ta struktura, jak nazywa się ta funkcja. W C++ dzieje się to **w czasie kompilacji**,
+a odpowiedzi można od razu zamienić z powrotem w kod. To najważniejsza nowość C++26.
+
+##### Po co refleksja?
+
+W C++03 (a także C++11–C++23) kompilator „wie” o programie dużo więcej, niż może powiedzieć samemu programowi.
+Nie da się na przykład ustalić nazwy wartości wyliczenia — każdy zna sytuację, w której trzeba ręcznie napisać:
+```cpp
+const char* nazwa(Kolor k)
+{
+    switch (k)
+    {
+        case Kolor::Czerwony: return "Czerwony";
+        case Kolor::Zielony:  return "Zielony";
+        case Kolor::Niebieski: return "Niebieski";
+    }
+    return "?";
+}
+```
+i pamiętać o każdej poprawce po dodaniu nowego koloru. To samo dotyczy serializacji struktur do JSON-a,
+wypisywania pól do logów, wiązania klas z innymi językami czy bazą danych. Dotąd służyły do tego
+makra, zewnętrzne generatory kodu (np. `moc` w Qt, `protoc`) albo sztuczki z szablonami ograniczone do pól publicznych
+i prostych struktur. Refleksja pozwala napisać to **raz, w samym C++**, i działa dla dowolnego typu.
+
+> **Dostępność:** GCC 16 (kwiecień 2026) obsługuje refleksję po dodaniu opcji `-std=c++26 -freflection`.
+
+##### Dwa nowe operatory: `^^` i `[: :]`
+
+* **`^^x`** (operator odbicia, ang. _reflection operator_) — zamienia „coś z programu” (typ, zmienną, funkcję,
+  składową, przestrzeń nazw, wartość wyliczenia…) na **wartość typu `std::meta::info`**.
+  Taka wartość jest „uchwytem” opisującym ten byt; można ją przekazywać do funkcji, trzymać w zmiennych i porównywać.
+* **`[: r :]`** (łącznik, ang. _splice_) — operacja odwrotna: zamienia wartość `std::meta::info` z powrotem
+  na kod, o ile `r` jest znane w czasie kompilacji.
+
+```cpp
+#include <meta>      // nagłówek biblioteki refleksji (std::meta)
+#include <iostream>
+
+int main()
+{
+    constexpr std::meta::info r = ^^int;   // r "opisuje" typ int
+
+    [:r:] liczba = 5;                      // to samo, co: int liczba = 5;
+    typename [:r:] inna = 7;               // w kontekstach zależnych od szablonu trzeba dodać typename
+
+    std::cout << liczba + inna << "\n";    // 12
+}
+```
+
+Łącznik występuje w kilku odmianach — zależnie od tego, co ma „wrócić” do kodu: `[:r:]` (wyrażenie lub typ),
+`typename [:r:]` (typ w szablonie), `template [:r:]` (szablon), a także `obiekt.[:r:]` (dostęp do składowej wskazanej przez `r`).
+
+> **Uwaga:** typ `std::meta::info` istnieje wyłącznie w czasie kompilacji (jest to tzw. typ _consteval-only_) —
+> nie da się go zapisać do pliku, zwrócić z funkcji, która działa w czasie wykonania, ani trzymać w zwykłej zmiennej.
+> Wszystkie funkcje, które go używają, muszą być `consteval` lub `constexpr` i wykonywać się w czasie kompilacji.
+
+##### Zadawanie pytań: nagłówek `<meta>`
+
+Nagłówek `<meta>` zawiera funkcje działające na wartościach `std::meta::info`. Najczęściej używane:
+
+* `identifier_of(r)` — nazwa bytu jako `std::string_view` (np. `"Czerwony"`, `"x"`),
+* `display_string_of(r)` — czytelny opis dowolnego bytu (także typów bez nazwy),
+* `type_of(r)` — typ zmiennej lub składowej,
+* `enumerators_of(r)` — elementy wyliczenia (ang. _enumerators_),
+* `nonstatic_data_members_of(r, kontekst)` — niestatyczne pola klasy,
+* `members_of(r, kontekst)`, `bases_of(r, kontekst)` — wszystkie składowe i klasy bazowe,
+* `is_type(r)`, `is_enum_type(r)`, `is_public(r)` … — pytania „czy…?”,
+* `substitute(szablon, {argumenty…})` — instancjacja szablonu z argumentami podanymi jako wartości `info`,
+* `reflect_constant(wartosc)` i `extract<T>(r)` — zamiana zwykłej wartości na `info` i odwrotnie.
+
+Funkcje wypisujące składowe wymagają dodatkowo **kontekstu dostępu** (`std::meta::access_context`), który mówi,
+z jakiego miejsca „patrzymy” na klasę — a więc które składowe wolno zobaczyć. `access_context::current()` oznacza
+„tak, jak widzi je kod w tym miejscu” (pola prywatne dla innych klas pozostaną ukryte),
+a `access_context::unchecked()` — „pomiń kontrolę dostępu”.
+Nieprawidłowe użycie (np. `enumerators_of` na czymś, co nie jest wyliczeniem) powoduje błąd w czasie kompilacji.
+
+##### Przykład 1: nazwa wartości wyliczenia
+
+Funkcja poniżej zastępuje ręcznie pisany `switch` i działa dla **każdego** wyliczenia:
+```cpp
+#include <meta>
+#include <string>
+#include <type_traits>
+
+template <typename E>
+    requires std::is_enum_v<E>
+constexpr std::string wyliczenie_na_napis(E wartosc)
+{
+    // enumerators_of zwraca std::vector<info> istniejący tylko w czasie kompilacji;
+    // std::define_static_array kopiuje go do pamięci statycznej, żeby można było po nim iterować
+    template for (constexpr auto element : std::define_static_array(std::meta::enumerators_of(^^E)))
+    {
+        if (wartosc == [:element:])                          // [:element:] to wartość tego elementu
+        {
+            return std::string(std::meta::identifier_of(element));   // jego nazwa jako napis
+        }
+    }
+    return "<nieznany>";                                     // wartość spoza wyliczenia
+}
+
+enum class Kolor { Czerwony, Zielony, Niebieski };
+
+static_assert(wyliczenie_na_napis(Kolor::Zielony) == "Zielony");   // działa nawet w czasie kompilacji
+```
+Pętla `template for` jest opisana w następnej sekcji. Po dodaniu kolejnego elementu do `Kolor` funkcja nie wymaga zmian.
+
+##### Przykład 2: wypisanie pól struktury
+
+```cpp
+#include <meta>
+#include <iostream>
+
+template <typename T>
+void wypisz_pola(const T& obiekt)
+{
+    // kontekst: "widzimy tyle, ile widzi ta funkcja" — czyli tylko pola publiczne
+    constexpr auto kontekst = std::meta::access_context::current();
+
+    template for (constexpr auto pole : std::define_static_array(
+                      std::meta::nonstatic_data_members_of(^^T, kontekst)))
+    {
+        // identifier_of(pole) — nazwa pola, obiekt.[:pole:] — jego wartość
+        std::cout << std::meta::identifier_of(pole) << " = " << obiekt.[:pole:] << "\n";
+    }
+}
+
+struct Punkt
+{
+    int x;
+    int y;
+    double waga;
+};
+
+int main()
+{
+    wypisz_pola(Punkt{3, 7, 0.5});   // wypisze: x = 3, y = 7, waga = 0.5 (każde w osobnej linii)
+}
+```
+Ten sam szablon obsłuży każdą inną strukturę — bez makr i bez ręcznego wymieniania pól.
+
+##### Generowanie nowego kodu
+
+Refleksja nie służy tylko do czytania. Funkcja `std::meta::define_aggregate` potrafi **dokończyć definicję klasy** na podstawie
+listy opisów pól (`std::meta::data_member_spec`), a nowe bloki `consteval { … }` pozwalają wywołać taki kod w trakcie kompilacji
+w miejscu, w którym trzeba coś wygenerować. Dzięki temu można na przykład z opisu pól zbudować strukturę o innym układzie
+(wariant „tablica struktur → struktura tablic”) czy typ pośredniczący. To zaawansowane zastosowanie —
+dla większości programistów najważniejsze są funkcje pytające, pokazane wyżej.
+
+##### Adnotacje `[[= wyrażenie]]`
+
+Do deklaracji można dołączyć **adnotację** — dowolną wartość stałą zapisaną jako `[[= wartosc]]` — a potem odczytać ją przez refleksję
+(`std::meta::annotations_of`). Pozwala to opisywać pola metadanymi, które wykorzystają inne fragmenty kodu (np. serializacja):
+```cpp
+struct Opis
+{
+    const char* tekst;       // dowolna, ale stała wartość
+};
+
+struct Ustawienia
+{
+    [[= Opis{"numer portu nasłuchu"}]] int port;     // adnotacja dołączona do pola "port"
+    [[= Opis{"limit czasu w sekundach"}]] int limit;
+};
+// Odczyt: std::meta::annotations_of(^^Ustawienia::port) zwraca listę adnotacji pola,
+// a std::meta::extract<Opis>(adnotacja) wyciąga z niej wartość typu Opis.
+```
+Adnotacje nie są atrybutami w rozumieniu sekcji „Atrybuty” — nie zmieniają zachowania kompilatora, a jedynie niosą dane.
+
+##### Ograniczenia
+
+* Refleksja działa na poziomie **deklaracji** — pozwala zbadać pola, funkcje składowe, typy; nie pozwala „zajrzeć” do ciała funkcji.
+* Wszystko dzieje się w czasie kompilacji, więc intensywne użycie wydłuża kompilację (nagłówek `<meta>` jest też duży).
+* To pierwsza wersja mechanizmu — komitet spodziewa się dalszych uzupełnień w C++29 (m.in. szersze generowanie kodu).
+* W starszych standardach najbliższym odpowiednikiem były makra X-macro i własne generatory kodu, które po refleksji tracą sens.
+
+***
+
+#### (C++26): `template for` — pętla po elementach w czasie kompilacji
+
+W programowaniu z szablonami często trzeba zrobić coś **dla każdego elementu** zestawu o różnych typach — krotki,
+paczki parametrów, pól struktury. Zwykła pętla `for` się do tego nie nadaje, bo zmienna pętli ma w każdym obiegu ten sam typ.
+W C++11–C++23 trzeba było sięgać po rekurencję szablonów, `std::index_sequence` albo wyrażenia składane (ang. _fold expressions_).
+C++26 dodaje do tego wprost **instrukcję rozwijaną** (ang. _expansion statement_): `template for`.
+Kompilator „rozwija” ciało pętli — tworzy jego osobną kopię dla każdego elementu, każda z własnym typem zmiennej:
+```cpp
+#include <iostream>
+#include <tuple>
+#include <string>
+
+void wypisz_krotke(const std::tuple<int, double, std::string>& krotka)
+{
+    // Ciało pętli jest generowane trzy razy: element ma kolejno typ int, double i std::string.
+    template for (const auto& element : krotka)
+    {
+        std::cout << element << "\n";
+    }
+}
+```
+Można też „rozwinąć” listę wyrażeń zapisaną w nawiasach klamrowych albo paczkę parametrów szablonu:
+```cpp
+template <typename... Typy>
+void wypisz_wszystko(const Typy&... argumenty)
+{
+    template for (const auto& a : {argumenty...})    // rozwinięcie listy wyrażeń (każde może mieć inny typ)
+    {
+        std::cout << a << " ";
+    }
+    std::cout << "\n";
+}
+
+// wypisz_wszystko(1, 2.5, "ala") — wypisze: 1 2.5 ala
+```
+Zasady:
+
+* zakres może być krotką (lub czymś, co daje się rozłożyć jak w wiązaniach strukturalnych, np. strukturą), tablicą o znanym rozmiarze,
+  listą wyrażeń w `{ … }` albo zakresem znanym w czasie kompilacji — jak w przykładzie z refleksji (`std::define_static_array(…)`),
+* zmienna pętli może być `constexpr` (`template for (constexpr auto e : …)`) — wtedy jest wartością stałą w każdej kopii ciała,
+  co pozwala użyć jej np. jako łącznika refleksji `[:e:]`,
+* w ciele można używać `break` i `continue`; `break` przerywa wtedy rozwijanie dalszych kopii,
+* to konstrukcja czasu kompilacji: ciała nie da się „wyłączyć” w czasie wykonania, a liczba obiegów jest ustalona z góry.
+
+Różnica względem `if constexpr` (C++17): `if constexpr` wybiera jedną z dwóch gałęzi, a `template for` powtarza ciało dla każdego elementu.
+
+> **Dostępność:** GCC 16 (od wersji 16.1, kwiecień 2026) — dostępne w `-std=c++26`.
+
+***
+
+#### (C++26): Kontrakty (contracts)
+
+**Kontrakt** to zapis w kodzie warunków, jakie funkcja przyjmuje od wywołującego (**warunek wstępny**, ang. _precondition_)
+i jakie gwarantuje po zakończeniu (**warunek końcowy**, ang. _postcondition_), oraz warunków w środku funkcji (**asercja**).
+
+##### Dlaczego nie wystarczał `assert`?
+
+W C++03 jedynym standardowym narzędziem było makro `assert` z `<cassert>`. Miało ono kilka wad:
+jest to makro (nie widzi go żadne narzędzie, które czyta tylko deklaracje), znika po zdefiniowaniu `NDEBUG`
+(zwykle w wersji produkcyjnej), nie jest częścią **interfejsu** funkcji (czytelnik nagłówka nie widzi warunków)
+i nie pozwala zdecydować, co ma się zdarzyć po naruszeniu — zawsze kończy program. Kontrakty to rozwiązanie wbudowane w język.
+
+##### Składnia: `pre`, `post` i `contract_assert`
+
+```cpp
+#include <cmath>
+
+// pre(...)  — warunek wstępny: sprawdzany przed wejściem do funkcji
+// post(w : ...) — warunek końcowy: sprawdzany po zwróceniu wyniku; "w" to nazwa zwracanej wartości
+double pierwiastek(const double x)
+    pre(x >= 0.0)
+    post(wynik : wynik >= 0.0);
+
+double pierwiastek(const double x)       // definicja (warunki z deklaracji obowiązują także tutaj)
+{
+    double wynik = std::sqrt(x);
+
+    contract_assert(wynik == wynik);     // asercja wewnątrz funkcji: wynik nie jest NaN
+    return wynik;
+}
+```
+* `pre(warunek)` i `post(nazwa : warunek)` zapisuje się **w deklaracji** funkcji, po jej sygnaturze — dzięki temu są widoczne dla użytkownika,
+  nawet jeśli nie widzi on ciała funkcji,
+* `contract_assert(warunek);` to instrukcja, którą wstawia się w ciele funkcji; zastępuje `assert` i — w przeciwieństwie do niego — nie jest makrem,
+* parametr przekazany przez wartość, użyty w warunku końcowym, musi być zadeklarowany jako `const` (żeby ciało funkcji nie mogło go zmienić przed sprawdzeniem),
+* warunek nie powinien mieć skutków ubocznych: kompilator może go sprawdzić raz, kilka razy lub wcale (zależnie od wybranego trybu).
+
+##### Co się dzieje po naruszeniu? Cztery semantyki
+
+Program nie „wie” w kodzie, jak ma być sprawdzany kontrakt — wybiera to **kompilacja** (opcje kompilatora), osobno dla całego programu lub jego części.
+Dostępne są cztery tryby (ang. _evaluation semantics_):
+
+| Tryb | Sprawdza warunek? | Po naruszeniu |
+|------|-------------------|---------------|
+| `ignore` | nie | nic (warunek traktowany jak komentarz, ale musi poprawnie się kompilować) |
+| `observe` | tak | wywołuje **funkcję obsługi naruszenia** i **kontynuuje** wykonanie |
+| `enforce` | tak | wywołuje funkcję obsługi i **kończy program** (`std::abort`) |
+| `quick_enforce` | tak | **natychmiast** kończy program, bez wywołania funkcji obsługi |
+
+Funkcja obsługi to zwykła funkcja globalna, którą program może sam dostarczyć:
+```cpp
+#include <contracts>
+#include <iostream>
+
+// Zastępuje domyślną obsługę naruszeń; wywoływana w trybach observe i enforce
+void handle_contract_violation(const std::contracts::contract_violation& naruszenie)
+{
+    // obiekt opisuje naruszenie: m.in. tekst warunku, miejsce w kodzie i użyty tryb
+    std::cerr << "Naruszono kontrakt: " << naruszenie.comment() << "\n";
+}
+```
+(Funkcja musi nazywać się dokładnie `handle_contract_violation` i leżeć w globalnej przestrzeni nazw; w GCC 16 wystarczy ją zdefiniować.)
+
+W GCC 16 kontrakty włącza się opcjami `-std=c++26 -fcontracts`, a tryb wybiera np. `-fcontract-evaluation-semantic=enforce`.
+
+##### Kiedy używać?
+
+* `pre` — dla błędów **wywołującego** (np. indeks poza zakresem, wskaźnik zerowy),
+* `post` — dla błędów **funkcji** (np. wynik, który nigdy nie powinien być ujemny),
+* `contract_assert` — dla założeń w środku algorytmu.
+
+Kontrakty nie zastępują obsługi błędów, których można się spodziewać (nieprawidłowe dane od użytkownika, brak pliku) — te nadal należą do wyjątków
+lub zwracanych kodów błędów. Kontrakt opisuje **błąd programisty**: sytuację, której w poprawnym programie nie powinno być.
+
+##### Kontrowersje i status
+
+Kontrakty były najbardziej sporną funkcją C++26: dyskusja trwała kilka lat, a w październiku 2026 pierwsze głosowanie ISO nad całym standardem
+zakończyło się odrzuceniem, przede wszystkim z ich powodu. W listopadzie komitet **zostawił kontrakty w C++26** (głosowanie 111–9–8)
+i dodał m.in. możliwość oznaczenia pojedynczego kontraktu jako **zawsze egzekwowanego** (P4451R2),
+niezależnie od wybranego trybu kompilacji. Na dzień pisania tego poradnika kontrakty obsługuje tylko GCC 16;
+ostateczna publikacja normy ISO jest jeszcze przed nami, więc szczegóły mogą się jeszcze nieznacznie zmienić.
+
 ***
 
 ### Ulepszenia funkcjonalności języka
@@ -4168,6 +4616,49 @@ void wypisz(const Args&... args)
 
 Wyrażenia fold eliminują potrzebę pisania przypadku bazowego dla wielu
 prostych operacji na paczkach parametrów.
+
+##### Uzupełnienie (C++26): indeksowanie paczek
+
+Do C++23 dostęp do **n-tego** elementu paczki parametrów szablonu wymagał obejść: rekurencji, `std::tuple_element_t`
+albo opakowania argumentów w krotkę i użycia `std::get`. C++26 pozwala po prostu zapisać `nazwa...[indeks]`:
+```cpp
+// Pierwszy argument paczki (dla wartości) — indeks musi być stałą czasu kompilacji
+template <typename... Typy>
+auto pierwszy(Typy... argumenty)
+{
+    return argumenty...[0];                 // C++26: wartość pierwszego argumentu
+}
+
+// Ostatni typ paczki (dla typów)
+template <typename... Typy>
+using Ostatni = Typy...[sizeof...(Typy) - 1];
+
+static_assert(std::is_same_v<Ostatni<int, double, char>, char>);   // ostatnim typem jest char
+```
+Indeksowanie działa zarówno na paczkach wartości (`argumenty...[i]`), jak i typów (`Typy...[i]`); użycie indeksu spoza zakresu to błąd kompilacji.
+Zapis `decltype(argumenty...[0])` daje typ pierwszego elementu.
+
+##### Uzupełnienie (C++26): `friend` dla paczek
+
+Klasa może zaprzyjaźnić od razu wszystkie typy z paczki parametrów szablonu — wcześniej trzeba było wypisywać je po jednym:
+```cpp
+template <typename... Przyjaciele>
+class Skarbiec
+{
+    int sekret_ = 42;
+
+    friend Przyjaciele...;     // C++26: wszystkie typy z paczki są przyjaciółmi klasy Skarbiec
+};
+
+class Straznik
+{
+public:
+    int zajrzyj(const Skarbiec<Straznik>& s)
+    {
+        return s.sekret_;      // dostęp do pola prywatnego dozwolony
+    }
+};
+```
 
 ***
 
@@ -4690,6 +5181,22 @@ public:
     NieKopiowalny& operator=(const NieKopiowalny&) = delete;
 };
 ```
+
+###### Uzupełnienie (C++26): uzasadnienie przy `= delete`
+
+Komunikat błędu po wywołaniu usuniętej funkcji (np. „use of deleted function”) mówi tylko, **że** funkcja jest usunięta, a nie **dlaczego**.
+C++26 pozwala dopisać uzasadnienie w postaci literału napisowego, które kompilator wypisze w komunikacie:
+```cpp
+void foo(int)
+{
+}
+
+void foo(double) = delete("użyj foo(int); double powodowałby utratę precyzji");   // powód trafi do komunikatu błędu
+
+// foo(1.5);   // błąd kompilacji, a w komunikacie: "... użyj foo(int); double powodowałby utratę precyzji"
+```
+Napis musi być zwykłym literałem napisowym (bez składania w czasie kompilacji).
+
 ***
 
 #### Typ `long long int`
@@ -4950,6 +5457,23 @@ static_assert(flagi, "flagi muszą być niezerowe");   // C++23: poprawne
 ```
 Pozwala to pisać `if constexpr (maska & flaga)` bez dodatkowego porównania `!= 0`.
 
+##### Uzupełnienie (C++26): komunikat obliczany w czasie kompilacji
+
+Do C++23 komunikatem w `static_assert` mógł być tylko literał napisowy. C++26 dopuszcza **dowolny obiekt**, który ma funkcje
+`size()` i `data()` (zwracające długość i wskaźnik do znaków) i są `constexpr` — więc komunikat można zbudować podczas kompilacji,
+np. dołączając do niego wartości z obliczeń:
+```cpp
+struct Komunikat
+{
+    constexpr std::size_t size() const { return 14; }
+    constexpr const char* data() const { return "zly rozmiar!!!"; }
+};
+
+static_assert(sizeof(int) == 4, Komunikat{});   // warunek spełniony; gdyby nie był, komunikat pochodziłby z obiektu
+```
+W praktyce zamiast własnej klasy używa się `std::string_view` lub wyniku `std::format` w `constexpr`.
+Pozwala to np. wypisać w komunikacie faktyczny rozmiar typu zamiast ogólnego „zły rozmiar”.
+
 ***
 
 #### Pozwolenie na użycie `sizeof` dla składowych klas bez jawnego obiektu
@@ -5075,6 +5599,63 @@ Program, który tych elementów nie używał (a tak jest w przytłaczającej wi�
 nie wymaga żadnych zmian. Zarządzanie pamięcią pozostaje zadaniem programisty
 i inteligentnych wskaźników.
 
+#### (C++26): Niezainicjowane zmienne — zachowanie błędne (erroneous behavior)
+
+W C++ zmienna lokalna typu `int` bez inicjalizatora ma **nieokreśloną wartość**, a jej odczyt do C++23 był **niezdefiniowanym zachowaniem**
+(ang. _undefined behavior_ — UB), czyli „wszystko może się zdarzyć”, łącznie z optymalizacją, która usunie fragment kodu:
+```cpp
+int licznik;                 // brak inicjalizatora
+std::cout << licznik << "\n"; // C++23: UB; C++26: zachowanie błędne
+```
+UB jest groźne, bo kompilator może założyć, że odczyt się nie zdarzy, i na tej podstawie zmienić resztę programu.
+Wielu programistów nieświadomie zostawiało takie zmienne, a część podatności bezpieczeństwa wynika właśnie z odczytu niezainicjowanej pamięci.
+
+C++26 wprowadza nową kategorię: **zachowanie błędne** (ang. _erroneous behavior_). Odczyt niezainicjowanej zmiennej jest nadal **błędem w kodzie**,
+ale nie jest UB — zmienna dostaje **określoną przez implementację, „błędną” wartość**, a kompilator zaleca się, by to zasygnalizował
+(ostrzeżenie, przerwanie programu w trybie diagnostycznym, `-fsanitize`). Skutki są więc przewidywalne i ograniczone:
+
+* program nie może „zrobić czegokolwiek” — wartość jest ustalona (ale zależy od implementacji i nie należy na niej polegać),
+* kompilator nie może zakładać, że odczyt się nie zdarzy, więc nie usunie kodu na tej podstawie,
+* dobre kompilatory nadal mogą wykryć błąd i ostrzec lub zatrzymać program (to zachowanie, nie wyjątek).
+
+Zmiana nie wymaga poprawek w kodzie i podnosi bezpieczeństwo. Wyjątek dla sytuacji, w których inicjalizacja jest zbyt kosztowna
+(np. ogromny bufor, który za chwilę zostanie wypełniony), opisuje atrybut `[[indeterminate]]` (patrz sekcja „Atrybuty”).
+
+> **Uwaga:** w C++26 nadal dobrą praktyką jest inicjalizowanie zmiennych (`int licznik = 0;` lub `int licznik{};`) —
+> zachowanie błędne to siatka bezpieczeństwa, a nie zalecany styl. Zmiana dotyczy zmiennych automatycznych;
+> kompilatory od lat oferują podobne opcje (np. `-ftrivial-auto-var-init`).
+
+***
+
+#### (C++26): `#embed` — wczytywanie plików do programu
+
+Program często potrzebuje dołączyć dane binarne: ikonę, czcionkę, tabelę, certyfikat. W C++03–C++23 sposobów było kilka i żaden nie był dobry:
+program `xxd -i` zamieniał plik w tablicę liczb i ręcznie wstawiał ją do kodu, można było też użyć asemblera (`.incbin`)
+lub wielkich literałów napisowych. Wszystko to zależało od narzędzi spoza języka i było bardzo wolne dla dużych plików.
+
+C++26 (i C23) wprowadzają dyrektywę preprocesora **`#embed`**, która wstawia zawartość pliku jako listę liczb rozdzielonych przecinkami:
+```cpp
+// Plik "dane.bin" zawiera trzy bajty: 'a', 'b', 'c'
+const unsigned char dane[] =
+{
+    #embed "dane.bin"          // preprocesor zamienia to na: 97, 98, 99
+};
+
+static_assert(sizeof(dane) == 3);   // tablica ma tyle elementów, ile bajtów miał plik
+```
+Dyrektywa przyjmuje parametry, m.in. `limit(n)` (wczytaj tylko `n` pierwszych bajtów), `prefix(…)`, `suffix(…)` oraz `if_empty(…)`.
+Do sprawdzania, czy dyrektywa jest dostępna i czy plik istnieje, służy wyrażenie `__has_embed`:
+```cpp
+#if __has_embed("dane.bin") == __STDC_EMBED_FOUND__
+    constexpr bool plik_istnieje = true;
+#else
+    constexpr bool plik_istnieje = false;
+#endif
+```
+Zaletą jest szybkość (kompilator wczytuje plik bez budowania miliona tokenów) i brak zewnętrznych narzędzi.
+
+> **Dostępność:** Clang od wersji 19, GCC od wersji 15.
+
 ***
 
 #### Atrybuty (Attributes)
@@ -5125,6 +5706,9 @@ C++11 definiuje dwa standardowe atrybuty:
   Dzięki temu kompilator wie, że kod po wywołaniu `zakoncz(...)` jest nieosiągalny, i nie ostrzega
   np. o braku instrukcji `return` w dalszej części funkcji,
 * `[[carries_dependency]]` — pomaga optymalizować kod wielowątkowy, wskazując, że argumenty funkcji lub wartość zwracana **niosą zależność pamięciową**.
+  Atrybut był związany z kolejnością pamięci `std::memory_order_consume`, której nie udało się zaimplementować tak, jak opisywał ją standard
+  (kompilatory i tak traktują ją jak `memory_order_acquire`). **W C++26 atrybut został usunięty** (P3475), a `memory_order_consume`
+  i `std::kill_dependency` oznaczono jako przestarzałe — w nowym kodzie należy używać `memory_order_acquire`.
 
 > **Ostrzeżenie:** chociaż atrybuty są bezpiecznym mechanizmem rozszerzeń, używanie vendor‑specyficznych atrybutów może zmniejszyć przenośność kodu. Zawsze sprawdź, czy atrybut ma znaczenie w docelowych kompilatorach.
 
@@ -5440,6 +6024,82 @@ C++23 to dopuszcza:
 ```
 Przydaje się głównie w kodzie generowanym przez makra, gdy ten sam atrybut może zostać
 dodany z dwóch miejsc.
+
+##### (C++26): atrybut `[[indeterminate]]`
+
+Atrybut `[[indeterminate]]` wyłącza zachowanie błędne opisane w sekcji o niezainicjowanych zmiennych: zmienna oznaczona nim
+**świadomie** pozostaje niezainicjowana, a jej odczyt przed zapisem jest — jak w C++23 — niezdefiniowanym zachowaniem. Służy do miejsc,
+w których koszt „bezpiecznej” inicjalizacji jest zbyt duży (np. wielki bufor, który zaraz zostanie w całości wypełniony przez funkcję systemową):
+```cpp
+void wczytaj(int deskryptor)
+{
+    [[indeterminate]] char bufor[65536];       // nie wypełniaj bufora "błędną" wartością — i tak zaraz go wypełnimy
+
+    const auto n = odczytaj(deskryptor, bufor, sizeof(bufor));   // odczytaj — przykładowa funkcja zapisująca dane do bufora
+    przetworz(bufor, n);
+}
+```
+Atrybut stawia się przy deklaracji zmiennej lokalnej lub parametru funkcji. Zawsze trzeba mieć pewność, że wszystkie odczytywane
+elementy zostały wcześniej zapisane — kompilator nie będzie już pomagał.
+
+***
+
+#### (C++26): drobne zmiany w regułach języka
+
+C++26 przynosi kilkanaście mniejszych poprawek. Poniżej te, które mogą zmienić zachowanie istniejącego programu lub są dobrze widoczne w kodzie.
+
+##### Zwracanie referencji do obiektu tymczasowego jest błędem
+
+Funkcja, która zwraca referencję związaną z obiektem tymczasowym, **do C++23 kompilowała się** (czasem z ostrzeżeniem), a po powrocie referencja wisiała
+(czytanie tej referencji to UB). C++26 uznaje taki kod za **błędny** (kompilator musi go odrzucić):
+```cpp
+const std::string& nazwa()
+{
+    return "ala";     // C++23: kompiluje się, zwraca referencję do tymczasowego std::string (UB przy użyciu)
+                      // C++26: błąd kompilacji
+}
+```
+Dotyczy to bezpośrednich przypadków — gdy typ zwracany to referencja, a zwracane wyrażenie tworzy obiekt tymczasowy.
+
+##### Usuwanie wskaźnika do niekompletnego typu jest błędem
+
+Wyrażenie `delete p`, gdzie `p` wskazuje typ znany tylko z deklaracji wstępnej (klasa niedokończona w tym miejscu), było niezdefiniowanym
+zachowaniem, jeśli pełna klasa miała nietrywialny destruktor (destruktor nie został wywołany). C++26 zmienia to na błąd kompilacji:
+```cpp
+class Zasob;                        // deklaracja wstępna; pełnej definicji nie widać w tym miejscu
+
+void zwolnij(Zasob* p)
+{
+    delete p;                       // C++26: błąd kompilacji; wcześniej: UB lub ostrzeżenie
+}
+```
+Dzięki temu błąd, który dawniej kończył się cichym wyciekiem lub uszkodzeniem pamięci, jest wykrywany od razu.
+
+##### Pętle bez skutków ubocznych nie są już UB
+
+Do C++23 kompilator mógł założyć, że każda pętla bez obserwowalnych skutków (bez wejścia/wyjścia, operacji atomowych i `volatile`) w końcu się skończy,
+więc nieskończoną pętlę tego rodzaju formalnie uznawano za niezdefiniowane zachowanie. Dotyczyło to także `while (true) {}` w programach wbudowanych,
+gdzie taka pętla bywa zamierzona (zatrzymanie po błędzie krytycznym).
+C++26 zawęża tę regułę: tzw. trywialne pętle nieskończone (ze stałym, prawdziwym warunkiem i pustym ciałem) **nie** są już niezdefiniowanym zachowaniem — kompilator ma je zachować.
+
+##### Punkty kontrolne obserwowalnego zachowania: `std::observable()`
+
+Funkcja `std::observable()` z `<utility>` ustanawia **punkt kontrolny**. Kompilator zachowuje wszystko, co program „pokazał światu” (zapisy do pliku, wypisania, operacje na `volatile`)
+**przed** punktem kontrolnym, nawet jeśli później w programie wystąpi UB. Dotąd UB mogło „cofnąć się w czasie” i usunąć również wcześniejsze wypisania.
+Mechanizm ten jest wykorzystywany w kontraktach (żeby wpisy w dzienniku zdążyły się zapisać, zanim program zostanie przerwany) i jest przydatny w kodzie diagnostycznym. Zwykłe programy nie muszą go wywoływać.
+
+##### Mniejsze zmiany w napisach i preprocesorze
+
+* **Napisy niewymagające obliczenia** (ang. _unevaluated strings_): literały napisowe w miejscach, w których nie są zamieniane na tablicę znaków
+  (`static_assert`, `[[deprecated("…")]]`, `extern "C"`, `asm`), nie mogą mieć przedrostka kodowania (`u8`, `L` itd.) ani zawierać numerycznych sekwencji ucieczki (np. `\x41`, `\101`).
+* **Znaki `@`, `$` i grawis (`` ` ``)** zostały dodane do podstawowego zestawu znaków źródłowych, co ujednolica C++ z C i upraszcza niektóre rozszerzenia.
+* **Literał napisowy, którego nie da się zapisać w docelowym kodowaniu**, jest błędem (a nie ostrzeżeniem lub zamianą znaku na `?`).
+* **Przetwarzanie preprocesorem i analiza leksykalna nie powodują już UB** — sytuacje, które dotąd formalnie dawały „niezdefiniowane zachowanie”
+  (np. niektóre nieprawidłowe użycia `#` i `##` czy nietypowe sekwencje znaków), mają teraz określone zachowanie lub są po prostu błędem kompilacji.
+* **Deklaracja modułu nie może powstać z makra** (`module` i `import` nie mogą być wynikiem rozwinięcia makra), co przyspiesza analizę zależności modułów.
+* **Funkcja `main` może być w globalnym module** (nie musi być związana z żadnym nazwanym modułem).
+* **Atrybuty standardowe są formalnie ignorowalne** — poprawny program zachowuje poprawność, jeśli kompilator zignoruje dowolny standardowy atrybut; norma uściśla, które z nich mogą wpływać na wygenerowany kod.
+* **Listy w nawiasach klamrowych, tworzące tablice tymczasowe**, mogą mieć **pamięć statyczną** w sposób niewidoczny dla programisty (poprawa wydajności).
 
 ***
 
@@ -8973,7 +9633,7 @@ oraz nagłówki `<ccomplex>`, `<cstdalign>`, `<cstdbool>` i `<ctgmath>`.
   i `std::is_standard_layout`.
 
 * **Porównania i arytmetyka na różnych typach wyliczeniowych** (np. `Kolor::Czerwony == Rozmiar::Maly`
-  albo `kolor + rozmiar`) — przestarzałe.
+  albo `kolor + rozmiar`) — przestarzałe (**usunięte w C++26**).
 
 * **`std::rel_ops`** — przestarzałe; zastępuje je `operator<=>`.
 
@@ -9012,3 +9672,37 @@ C++23 przynosi niewiele nowych usunięć, za to porządkuje kilka starych deprec
 
 > **Uwaga:** specyfikacja techniczna Concurrency TS 2 (rozszerzenia dla programowania współbieżnego)
 > została opublikowana osobno jako ISO/IEC TS 9922:2024 i **nie jest** częścią standardu C++23.
+
+***
+
+### C++26
+
+**Usunięte:**
+
+* **Arytmetyczne konwersje na różnych typach wyliczeniowych** — porównania (`==`, `<` itp.), działania arytmetyczne i warunkowy operator `?:`
+  na dwóch różnych wyliczeniach (w tym `enum` bez zakresu) oraz na wyliczeniu i typie zmiennoprzecinkowym — były przestarzałe od C++20 i zostały **usunięte** (P2864),
+* **Porównania tablic** (`tablica1 == tablica2` dla tablic C-stylowych), przestarzałe od C++20 — **usunięte** (P2865). Porównywane były adresy pierwszych elementów, nie zawartość;
+  zamiast tego użyj `std::equal`, `std::ranges::equal` albo `std::array`,
+* atrybut **`[[carries_dependency]]`** — usunięty (patrz sekcja „Atrybuty”),
+* **Elementy biblioteki:**
+  - `std::allocator::is_always_equal`, przestarzały od C++20 — usunięty (odpowiedni element mają `std::allocator_traits`),
+  - wersja bezargumentowa `std::basic_string::reserve()`, przestarzała od C++20 — usunięta (aby zwolnić nadmiar pamięci, użyj `shrink_to_fit()`),
+  - **aspekty konwersji znaków z `<codecvt>`** (`std::codecvt_utf8` i pokrewne), przestarzałe od C++17 — usunięte,
+  - **`std::wstring_convert`** oraz `std::wbuffer_convert`, przestarzałe od C++17 — usunięte,
+  - **strumienie oparte na tablicach znaków** `<strstream>` (`std::strstream`, `std::istrstream`, `std::ostrstream`), przestarzałe od C++98 — usunięte; użyj `std::ostringstream` lub `<spanstream>` z C++23,
+  - **funkcje atomowe dla `std::shared_ptr`** (`std::atomic_load(&sp)`, `std::atomic_store(&sp, …)` itd.), przestarzałe od C++20 — usunięte; zamiast nich `std::atomic<std::shared_ptr<T>>`,
+  - `std::strtok` z listy funkcji wolnostojących (freestanding).
+
+**Przestarzałe:**
+
+* **`std::memory_order_consume`** oraz **`std::kill_dependency`** — kolejność `consume` nigdy nie została zaimplementowana zgodnie ze standardem
+  (kompilatory traktują ją jak `acquire`); użyj `memory_order_acquire`,
+* **zapis wielokropka bez przecinka w funkcjach wariadycznych w stylu C** — `void f(int a...)` zamiast `void f(int a, ...)`;
+  forma bez przecinka jest przestarzała (P3176),
+* **`std::is_trivial`** i `std::is_trivial_v` — przestarzałe; pojęcie „typu trywialnego” jest zbyt szerokie, użyj cech `std::is_trivially_*` pasujących do potrzeby.
+
+**Wycofane deprecjacje (elementy, które przestały być przestarzałe):**
+
+* `std::pmr::polymorphic_allocator::destroy` — przestało być przestarzałe.
+
+> **Zapowiedź C++29:** komitet zatwierdził już zapis literałów ósemkowych z przedrostkiem `0o` (np. `0o755`); zapis z samym zerem na początku (`0755`) ma być wtedy przestarzały.
