@@ -6637,7 +6637,7 @@ b.value_or(0);  // 0
 `std::optional<T>` przechowuje wartość **wewnętrznie** (bez alokacji na stercie)
 — jest to tzw. typ z semantyką wartości, bezpieczny i wydajny.
 
-> **Uwaga:** `std::optional<T&>` (opcjonalna referencja) jest niedozwolone.
+> **Uwaga:** w C++17–C++23 `std::optional<T&>` (opcjonalna referencja) jest niedozwolone. C++26 to zmienia — patrz sekcja „(C++26): `optional<T&>` i `optional` jako zakres” na końcu tej części.
 > Użyj `std::optional<std::reference_wrapper<T>>` jeśli naprawdę potrzebujesz.
 
 
@@ -6683,6 +6683,63 @@ auto gosc = znajdzUzytkownika(99).or_else([]
 });
 ```
 Te same trzy operacje (plus `transform_error`) ma `std::expected` — patrz sekcja o `std::expected` poniżej.
+
+##### (C++26): `optional<T&>` i `optional` jako zakres
+
+**Opcjonalna referencja.** Funkcja, która „może nie znaleźć obiektu” i ma zwrócić **referencję** do istniejącego obiektu, musiała w C++17–C++23 zwracać wskaźnik
+(`T*`, gdzie `nullptr` oznacza brak) albo kłopotliwe `std::optional<std::reference_wrapper<T>>`. C++26 pozwala użyć bezpośrednio `std::optional<T&>`:
+```cpp
+#include <map>
+#include <optional>
+#include <string>
+
+// Zwraca referencję do wartości w mapie albo "brak", jeśli klucza nie ma
+std::optional<std::string&> znajdz(std::map<int, std::string>& mapa, int klucz)
+{
+    auto it = mapa.find(klucz);
+    if (it == mapa.end())
+    {
+        return std::nullopt;               // brak wartości
+    }
+    return it->second;                     // referencja do elementu mapy (nie kopia!)
+}
+
+int main()
+{
+    std::map<int, std::string> mapa = {{1, "ala"}, {2, "ola"}};
+
+    if (auto w = znajdz(mapa, 2))
+    {
+        *w = "ela";                        // zapis przez opcjonalną referencję zmienia element mapy
+    }
+}
+```
+Różnice względem `std::optional<T>`:
+
+* `optional<T&>` **nie przechowuje** obiektu — działa jak wskaźnik, który „wie”, że bywa pusty (jest bezpieczniejszą wersją niewłaścicielskiego `T*`),
+* przypisanie jednego `optional<T&>` do drugiego **przywiązuje referencję do innego obiektu** (a nie kopiuje wartości do starego),
+* dostępne są te same operacje: `value`, `value_or`, `has_value` oraz operacje monadyczne `and_then`, `transform`, `or_else`.
+
+**`optional` jako zakres.** `std::optional` ma teraz `begin()` i `end()` — jest zakresem zawierającym **zero lub jeden** element.
+Pozwala to użyć go w pętli `for` oraz w algorytmach i widokach zakresów. Szczególnie przydatne jest „spłaszczenie” sekwencji opcjonalnych wartości:
+```cpp
+std::vector<std::optional<int>> wyniki = {1, std::nullopt, 3, std::nullopt, 5};
+
+int suma = 0;
+for (int x : wyniki | std::views::join)    // join pomija puste optional; zostają: 1, 3, 5
+{
+    suma += x;
+}
+// suma == 9
+
+std::optional<int> a = 7;
+for (int x : a)                            // pętla wykona się raz (a ma wartość); dla pustego nie wykona się wcale
+{
+    std::cout << x << "\n";
+}
+```
+
+> **Dostępność:** GCC 16 (`-std=c++26`).
 
 ***
 
@@ -7656,7 +7713,44 @@ int main()
 * **akcesor** — sposób dostępu do elementów (rzadko zmieniany).
 
 Dzięki parametryzacji jeden algorytm może pracować na danych z różnych bibliotek (np. obliczeniowych) bez kopiowania.
-C++26 doda `std::submdspan` — wycinanie podmacierzy.
+C++26 dodaje `std::submdspan` — wycinanie podmacierzy (patrz niżej).
+
+##### (C++26): `std::submdspan` i dalsze rozszerzenia `std::mdspan`
+
+**Wycinanie fragmentów.** `std::submdspan` tworzy z `std::mdspan` **nowy widok** na wybrany fragment danych — bez kopiowania. Dla każdego wymiaru podaje się, co z niego wziąć:
+
+* liczbę — jeden indeks (wymiar „znika” z wyniku),
+* parę `{początek, koniec}` — zakres indeksów,
+* `std::full_extent` — wszystko,
+* `std::strided_slice{.offset = …, .extent = …, .stride = …}` — co drugi, co trzeci… element.
+```cpp
+#include <mdspan>
+#include <numeric>
+#include <vector>
+
+int main()
+{
+    std::vector<int> dane(12);
+    std::iota(dane.begin(), dane.end(), 0);        // 0, 1, 2, ... 11
+
+    std::mdspan macierz(dane.data(), 3, 4);        // 3 wiersze, 4 kolumny
+
+    // kolumna nr 1: wszystkie wiersze (full_extent), jedna kolumna (indeks 1) -> widok jednowymiarowy
+    auto kolumna = std::submdspan(macierz, std::full_extent, 1);   // elementy: 1, 5, 9
+
+    // blok: wiersze 0-1 i kolumny 1-2 (koniec zakresu jest wyłączony)
+    auto blok = std::submdspan(macierz, std::pair{0, 2}, std::pair{1, 3});   // 2x2: 1 2 / 5 6
+
+    kolumna[0] = 100;                              // zapis przez widok zmienia dane źródłowe: dane[1] == 100
+}
+```
+**Inne dodatki do `<mdspan>`:**
+
+* `std::dims<N>` — skrót dla `N` wymiarów określanych w czasie wykonania (`std::dims<2>` zamiast `std::dextents<std::size_t, 2>`),
+* `std::layout_left_padded` i `std::layout_right_padded` — układy z dopełnieniem wierszy lub kolumn (np. do granicy wyrównania wektorowego),
+* `std::aligned_accessor` — akcesor informujący kompilator, że dane są wyrównane do podanej liczby bajtów,
+
+> **Dostępność:** GCC 16 (`-std=c++26`).
 
 ***
 
@@ -7801,6 +7895,301 @@ if (!plik.is_open())
 * użytkownik nie może specjalizować `std::allocator_traits`,
 * `std::reference_wrapper` ma specjalizację `std::basic_common_reference`, więc `std::common_reference_t` z jego udziałem może być referencją,
 * dla `std::pmr` dodano aliasy `std::pmr::stacktrace` i `std::pmr::generator` (z alokatorem polimorficznym).
+
+#### (C++26): nowe widoki i algorytmy zakresów
+
+C++26 uzupełnia zakresy (ang. _ranges_) o kilka widoków i funkcji, których wyraźnie brakowało po C++20 i C++23.
+
+##### `std::views::concat` — sklejanie zakresów
+
+Do C++23 połączenie kilku **różnych** kontenerów w jedną sekwencję wymagało kopiowania albo sztuczek z `views::join` (który potrzebuje zakresu zakresów).
+`std::views::concat` (ang. _concatenate_ — połącz) skleja dowolne zakresy ze sobą bez kopiowania i bez alokacji:
+```cpp
+#include <array>
+#include <iostream>
+#include <ranges>
+#include <vector>
+
+int main()
+{
+    std::vector<int> wektor = {1, 2};
+    std::array<int, 2> tablica = {3, 4};
+    int surowa[] = {5, 6};                       // zwykła tablica też się nadaje
+
+    // Jeden widok obejmujący wszystkie trzy zakresy; elementy nie są kopiowane
+    for (int x : std::views::concat(wektor, tablica, surowa))
+    {
+        std::cout << x << " ";                   // wypisze: 1 2 3 4 5 6
+    }
+    std::cout << "\n";
+}
+```
+Wynik jest zapisywalny, jeśli zapisywalne są wszystkie składniki (można przez widok zmieniać elementy), a dostęp swobodny (`[i]`) działa, jeśli wszystkie zakresy go obsługują.
+Elementy zakresów muszą mieć wspólny typ (np. `int` i `int&`); zakresy `int` i `std::string` nie dadzą się skleić.
+
+##### `std::views::indices` — indeksy od zera
+
+Pętla po indeksach wymagała zapisu `std::views::iota(0, n)`, w którym typ `0` (`int`) i typ `n` (zwykle `std::size_t`) się różnią — co daje ostrzeżenia lub błędy.
+`std::views::indices(n)` tworzy sekwencję `0, 1, …, n-1` w typie samego `n`:
+```cpp
+std::vector<std::string> imiona = {"Ala", "Ola", "Ela"};
+
+for (auto i : std::views::indices(imiona.size()))      // i ma typ std::size_t; bez ostrzeżeń o znaku
+{
+    std::cout << i << ": " << imiona[i] << "\n";
+}
+```
+
+##### `std::views::cache_latest` — zapamiętanie ostatniego elementu
+
+Typowy problem: widok `transform` oblicza wartość **przy każdym** odczycie elementu, a następujący po nim `filter` czyta element dwa razy (raz do sprawdzenia, raz do przekazania dalej) — więc kosztowna funkcja wykonuje się podwójnie:
+```cpp
+auto kosztowna = [](int x) { return x * x; };            // wyobraźmy sobie, że działa długo
+
+auto wynik = liczby
+           | std::views::transform(kosztowna)
+           | std::views::cache_latest                     // zapamiętuje ostatni wynik: transform liczy raz na element
+           | std::views::filter([](int x) { return x % 2 == 0; });
+```
+Cena: widok jest tylko zakresem wejściowym (jednokrotny odczyt, brak wstecznego iterowania).
+
+##### `std::views::to_input` i `std::ranges::reserve_hint`
+
+* `std::views::to_input` — obniża kategorię iteratorów do wejściowych. Przydaje się do testów algorytmów oraz do wyłączania optymalizacji zależnych od kategorii iteratora.
+* `std::ranges::reserve_hint(r)` oraz pojęcie `std::ranges::approximately_sized_range` — zakres może podać **szacowany** rozmiar, nawet jeśli dokładnego nie zna (np. `filter` zna górną granicę).
+  Korzysta z tego m.in. `std::ranges::to`, żeby zarezerwować pamięć kontenera.
+
+##### `std::ranges::generate_random` — losowe wypełnienie zakresu
+
+Wypełnienie zakresu liczbami losowymi wymagało dotąd pętli albo `std::generate` z lambdą:
+```cpp
+#include <random>
+
+std::vector<int> dane(10);
+std::mt19937 generator{std::random_device{}()};
+std::uniform_int_distribution<int> rozklad{1, 6};          // rzut kostką
+
+std::ranges::generate_random(dane, generator, rozklad);     // C++26: każdy element z rozkładu
+```
+Można też podać sam generator (bez rozkładu) — elementy otrzymają wartości wprost z generatora.
+
+> **Dostępność:** `concat`, `indices`, `cache_latest`, `to_input` i `generate_random` — GCC 16 w trybie `-std=c++26`.
+
+***
+
+#### (C++26): `std::inplace_vector` — wektor o stałej pojemności
+
+`std::vector` zawsze alokuje pamięć na stercie — to bywa niedopuszczalne w systemach wbudowanych, w kodzie czasu rzeczywistego (brak nieprzewidywalnych opóźnień)
+albo tam, gdzie alokacja jest po prostu zakazana. `std::array<T, N>` nie alokuje, ale zawsze ma **dokładnie** `N` elementów.
+`std::inplace_vector<T, N>` (nagłówek `<inplace_vector>`) łączy te zalety: ma interfejs wektora (`push_back`, `size`, `insert`, `erase`…),
+lecz elementy leżą **wewnątrz samego obiektu** (jak w tablicy), a pojemność jest stała i wynosi `N`:
+```cpp
+#include <inplace_vector>
+
+std::inplace_vector<int, 4> v = {0, 1, 2};   // pojemność 4, rozmiar 3; nie ma żadnej alokacji
+v.push_back(3);                              // rozmiar 4 — wektor jest pełny
+```
+
+##### Co się dzieje po przekroczeniu pojemności?
+
+Wektor nie może urosnąć, więc tradycyjne `push_back` na pełnym obiekcie **zgłasza wyjątek** `std::bad_alloc`.
+Ponieważ wyjątki bywają wyłączone w systemach wbudowanych, są też warianty bez wyjątków:
+```cpp
+if (int* wskaznik = v.try_push_back(13); wskaznik == nullptr)   // pełny: zwraca nullptr zamiast zgłaszać wyjątek
+{
+    std::cout << "Brak miejsca\n";
+}
+
+v.pop_back();
+v.unchecked_push_back(7);   // bez sprawdzania: jeśli nie ma miejsca, zachowanie niezdefiniowane — tylko gdy to pewne
+```
+Pozostałe funkcje „try_” to `try_emplace_back` i `try_append_range`.
+
+##### Zastosowania i własności
+
+* elementy leżą ciągle w pamięci (tak jak w `std::vector` i `std::array`), więc `data()` można przekazać do funkcji z C,
+* obiekt jest trywialnie kopiowalny, jeśli `T` taki jest (można go kopiować `memcpy`),
+* klasa działa w `constexpr` — także dla typów nietrywialnych (C++26),
+* rozmiar obiektu to w przybliżeniu `N * sizeof(T)`, więc duże `N` na stosie grozi jego przepełnieniem.
+
+Zasada wyboru: znasz górną granicę liczby elementów i nie chcesz alokacji — `inplace_vector`; liczba elementów ustalona na stałe — `std::array`; nieznana — `std::vector`.
+
+> **Dostępność:** GCC 16 (`-std=c++26`); w libc++ trwają prace.
+
+***
+
+#### (C++26): `std::hive` — kontener ze stabilnymi wskaźnikami
+
+**Problem.** `std::vector` po usunięciu elementu z środka przesuwa kolejne, a wskaźniki i iteratory do nich przestają być poprawne; po dodaniu elementów
+może przenieść całą zawartość w inne miejsce. `std::list` zachowuje poprawność wskaźników, ale jest wolna (każdy element w osobnej alokacji, rozrzucony po pamięci).
+Programy, które mają tysiące obiektów (cząsteczki, jednostki w grze, połączenia sieciowe) i często je dodają oraz usuwają, a jednocześnie trzymają do nich wskaźniki, potrzebują czegoś pośredniego.
+
+`std::hive` (nagłówek `<hive>`, pochodzi z biblioteki `plf::colony`) przechowuje elementy w kilku osobno alokowanych **blokach**.
+Dzięki temu dodanie elementu nie przenosi istniejących, a usunięty element zostawia po sobie „dziurę”, którą iteracja pomija, a kolejne wstawienie **ponownie wykorzystuje**:
+```cpp
+#include <hive>
+#include <iostream>
+
+int main()
+{
+    std::hive<int> h;
+    auto it1 = h.insert(10);          // insert zwraca iterator do nowego elementu
+    auto it2 = h.insert(20);
+    auto it3 = h.insert(30);
+
+    int* wskaznik = &*it3;            // zapamiętujemy wskaźnik do elementu
+
+    h.erase(it2);                     // usuwamy 20 — it1, it3 i wskaznik pozostają poprawne
+
+    for (int x : h)                   // iteracja pomija usunięty element
+    {
+        std::cout << x << " ";        // wypisze 10 i 30 (kolejność nie jest gwarantowana)
+    }
+    std::cout << "\n" << *wskaznik << "\n";   // 30
+}
+```
+
+##### Najważniejsze cechy
+
+* **brak gwarantowanej kolejności** — nie ma `push_back` ani `operator[]`; o miejscu wstawienia decyduje implementacja (zwykle w pierwszą wolną „dziurę”),
+* wstawianie i usuwanie w czasie stałym (zamortyzowanym); iteratory są dwukierunkowe,
+* `get_iterator(wskaznik)` zamienia wskaźnik z powrotem na iterator,
+* `splice(inny_hive)` przenosi bloki między obiektami w czasie stałym,
+* `sort()` i `unique()` działają na elementach „w miejscu”,
+* rozmiary bloków można ograniczyć: `std::hive<int> h(std::hive_limits(64, 4096));`, a zmienić później przez `reshape`.
+
+`std::hive` **nie jest szybszym `std::vector`** — jest dobrym wyborem dopiero wtedy, gdy kolejność jest nieistotna, usuwania/dodawania jest dużo, a poprawność wskaźników do elementów jest wymagana.
+
+> **Dostępność:** na dzień pisania żadna z głównych bibliotek standardowych nie wydała jeszcze `std::hive` (implementacja w libstdc++ jest w recenzji); referencyjna biblioteka to `plf::hive`.
+
+***
+
+#### (C++26): `<simd>` — równoległe operacje na wielu liczbach naraz (SIMD)
+
+**SIMD** (ang. _Single Instruction, Multiple Data_ — jedna instrukcja, wiele danych) to rozkazy procesora, które w jednym kroku wykonują to samo działanie na kilku liczbach
+(np. dodają osiem liczb `float` naraz). Dają duże przyspieszenie w obliczeniach numerycznych, przetwarzaniu obrazów i dźwięku, ale zapis ich „ręcznie” wymaga rozszerzeń specyficznych
+dla procesora (SSE, AVX, NEON). Kompilator potrafi czasem zrobić to sam („autowektoryzacja”), lecz nie gwarantuje wyniku.
+
+C++26 daje przenośny, jawny zapis w nagłówku `<simd>` (przestrzeń nazw `std::simd`). Podstawowy typ to `std::simd::vec<T, N>` — „wektor” `N` liczb typu `T`,
+który zachowuje się jak zwykła liczba: działają na nim zwykłe operatory, a każda operacja jest wykonywana na wszystkich elementach naraz.
+Gdy pominie się `N`, kompilator wybiera szerokość odpowiednią dla procesora:
+```cpp
+#include <simd>
+#include <iostream>
+
+int main()
+{
+    namespace sd = std::simd;                               // skrót przestrzeni nazw
+
+    using wektor = sd::vec<float>;                          // tyle liczb float, ile mieści jeden rejestr procesora
+
+    wektor a = 2.0f;                                        // wszystkie elementy równe 2
+    wektor b([](auto i) { return static_cast<float>(i); }); // element nr i ma wartość i: 0, 1, 2, ...
+
+    wektor c = a * b + 1.0f;                                // jedno wyrażenie, wiele liczb naraz
+
+    std::cout << "Szerokość: " << wektor::size() << "\n";
+    std::cout << "Suma elementów: " << sd::reduce(c) << "\n";
+}
+```
+
+##### Wczytywanie i zapisywanie danych
+
+Dane z tablic lub wektorów wczytuje się funkcjami `unchecked_load` (zakłada, że jest dość elementów) i `partial_load` (bezpiecznie obsługuje końcówkę):
+```cpp
+float suma_kwadratow(const std::vector<float>& dane)
+{
+    namespace sd = std::simd;
+    using wektor = sd::vec<float>;
+
+    float suma = 0.0f;
+    for (std::size_t i = 0; i < dane.size(); i += wektor::size())
+    {
+        // wczytuje do wektor::size() elementów; gdy zostało mniej, resztę uzupełnia zerami
+        wektor w = sd::partial_load<wektor>(dane.data() + i, dane.size() - i);
+        suma += sd::reduce(w * w);                          // reduce dodaje wszystkie elementy wektora
+    }
+    return suma;
+}
+```
+Analogiczne funkcje zapisujące to `unchecked_store` i `partial_store`.
+
+##### Warunki i maski
+
+Porównanie dwóch wektorów daje **maskę** (`std::simd::mask<T, N>`) — po jednym `bool` na element. Maska służy do wyboru wartości element po elemencie,
+zastępując rozgałęzienia `if`, które w SIMD nie istnieją:
+```cpp
+wektor x = /* ... */;
+wektor wartosc_bezwzgledna = sd::select(x < 0.0f, -x, x);   // dla ujemnych -x, dla pozostałych x
+```
+Typ `std::simd::vec` obsługuje także funkcje matematyczne z `<cmath>` (`sqrt`, `sin`…), `min`, `max`, `clamp` oraz redukcje (`reduce`, `reduce_min`, `reduce_max`).
+
+> **Dostępność:** GCC 16. Przykłady opisują interfejs z finalnego standardu; starsze wersje roboczej specyfikacji używały nazw `std::basic_simd`/`std::simd` (jeśli spotkasz je w materiałach z lat 2023–2024, odpowiadają one `std::simd::basic_vec`/`std::simd::vec`).
+
+***
+
+#### (C++26): `<linalg>` — algebra liniowa na `std::mdspan`
+
+Mnożenie macierzy, iloczyny skalarne czy rozwiązywanie układów równań to podstawa obliczeń naukowych. Ich szybkie implementacje istnieją od dziesięcioleci w bibliotece **BLAS**
+(ang. _Basic Linear Algebra Subprograms_), w C++ jednak trzeba było je wywoływać przez interfejs C (z wskaźnikami, krokami i oznaczeniami typu `'N'`/`'T'`).
+Nagłówek `<linalg>` (przestrzeń nazw `std::linalg`) udostępnia **ten sam zakres funkcji w postaci C++**, operujących na `std::mdspan` (opisanym wyżej w C++23):
+```cpp
+#include <linalg>
+#include <mdspan>
+#include <vector>
+
+int main()
+{
+    // macierze 2x2 przechowywane w zwykłych wektorach; mdspan nadaje im kształt
+    std::vector<double> a_dane = {1, 2,
+                                  3, 4};
+    std::vector<double> b_dane = {5, 6,
+                                  7, 8};
+    std::vector<double> c_dane(4);
+
+    std::mdspan a(a_dane.data(), 2, 2);
+    std::mdspan b(b_dane.data(), 2, 2);
+    std::mdspan c(c_dane.data(), 2, 2);
+
+    std::linalg::matrix_product(a, b, c);      // c = a * b  (mnożenie macierzy)
+    // c_dane zawiera teraz: 19 22 43 50
+
+    std::linalg::scale(2.0, c);                // każdy element macierzy c razy 2
+}
+```
+Funkcje są pogrupowane jak w BLAS: operacje na wektorach (np. `scale`, `copy`, `add`, `dot`, normy), macierz–wektor (`matrix_vector_product`, rozwiązywanie układów z macierzą trójkątną)
+i macierz–macierz (`matrix_product`, aktualizacje rzędu k). Widoki bez kopiowania danych dają `std::linalg::transposed`, `scaled` i `conjugated`.
+
+Każda funkcja ma wariant z **polityką wykonania** (`std::execution::par`, `par_unseq` — patrz „Równoległe algorytmy STL”) jako pierwszym argumentem; implementacja może wtedy skorzystać z wielu wątków.
+Biblioteka standardowa może też wywołać zoptymalizowany BLAS zainstalowany w systemie.
+
+> **Dostępność:** implementacja referencyjna to biblioteka `kokkos/stdBLAS`; wbudowane w biblioteki standardowe dopiero się pojawiają.
+
+***
+
+#### (C++26): utwardzona biblioteka standardowa (hardening)
+
+Większość groźnych błędów w C++ to naruszenie warunku wstępnego biblioteki: `v[10]` w wektorze o pięciu elementach, `front()` na pustym kontenerze, `*opt` na pustym `std::optional`.
+Zgodnie ze standardem to **niezdefiniowane zachowanie** — program może działać „dobrze”, zepsuć dane albo zostać wykorzystany do ataku. Sprawdzanie takich warunków kosztuje niewiele,
+więc kompilatory od dawna oferowały tryby diagnostyczne, jednak każdy po swojemu (np. `_GLIBCXX_ASSERTIONS` w libstdc++, `_LIBCPP_HARDENING_MODE` w libc++).
+
+C++26 **włącza to do standardu**. Biblioteka standardowa deklaruje, że niektóre warunki wstępne są „utwardzone” (ang. _hardened_): ich naruszenie nie jest już niezdefiniowanym zachowaniem,
+lecz **naruszeniem kontraktu** (patrz sekcja „Kontrakty”) obsługiwanym w trybie innym niż `ignore` — w praktyce program zostaje przerwany, zanim dojdzie do uszkodzenia pamięci.
+Dotyczy to wyłącznie warunków związanych z bezpieczeństwem pamięci, m.in.:
+
+* `operator[]` w `std::vector`, `std::array`, `std::deque`, `std::string`, `std::string_view`, `std::span`, `std::mdspan`, `std::bitset` i `std::valarray`,
+* `front()`, `back()`, `pop_back()`, `pop_front()` na pustych kontenerach,
+* `operator*` i `operator->` obiektu `std::optional` oraz dostęp do wartości lub błędu w `std::expected`,
+* `first`, `last`, `subspan` w `std::span`.
+```cpp
+std::vector<int> v = {1, 2, 3};
+int x = v[5];     // C++23: UB; w bibliotece utwardzonej C++26: naruszenie kontraktu (program zostaje przerwany)
+```
+Standard **nie określa, jak włączyć** tryb utwardzony — to zależy od implementacji (np. `-fhardened`, `-D_GLIBCXX_ASSERTIONS`, `-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST`),
+a stan implementacji można sprawdzić makrami z rodziny `__cpp_lib_hardened_…` (np. `__cpp_lib_hardened_vector`).
+Koszt jest niewielki: Google podało średnio 0,3% spowolnienia w całej swojej bazie kodu, przy ponad tysiącu wykrytych błędów.
+
+Zalecenie: w nowych projektach włączaj tryb utwardzony przynajmniej w wersjach testowych i w kodzie przetwarzającym dane z zewnątrz.
 
 ***
 
@@ -8418,6 +8807,107 @@ atomowa++;                            // operacja atomowa
 * `std::atomic<std::shared_ptr<T>>` i `std::atomic<std::weak_ptr<T>>` — patrz sekcja o inteligentnych wskaźnikach,
 * domyślny konstruktor `std::atomic<T>` inicjalizuje wartość (przed C++20 zmienna miała wartość nieokreśloną).
 
+#### (C++26): `std::execution` — asynchroniczne programowanie z nadawcami i odbiorcami
+
+To największy dodatek biblioteczny C++26 i długo oczekiwany „wspólny model” programowania asynchronicznego. Wyjaśniamy go na poziomie wprowadzenia.
+
+##### Skąd potrzeba?
+
+Mamy już `std::thread`, `std::async`/`std::future`, `std::jthread` i korutyny, ale **każde z nich rozwiązuje inny kawałek problemu** i trudno je ze sobą łączyć:
+
+* `std::async` zwraca `std::future`, którego pobranie wyniku **blokuje** wątek, a kilku kroków nie da się połączyć bez kolejnego blokowania,
+* wątki trzeba samemu zarządzać i synchronizować,
+* nie ma jednego sposobu na wskazanie, **gdzie** (na jakiej puli wątków, procesorze graficznym, pętli zdarzeń) ma się coś wykonać.
+
+`std::execution` (nagłówek `<execution>`) wprowadza jeden model, w którym asynchroniczną pracę **opisuje się**, składa z kawałków i dopiero potem uruchamia.
+
+##### Trzy pojęcia
+
+* **planista** (ang. _scheduler_) — „miejsce, gdzie można wykonać pracę” (pula wątków, jeden wątek, GPU),
+* **nadawca** (ang. _sender_) — **opis** pracy asynchronicznej, która kiedyś wyśle wynik: wartość, błąd albo sygnał „anulowano”. Sam opis niczego nie uruchamia — nadawca jest _leniwy_,
+* **odbiorca** (ang. _receiver_) — ten, który wynik otrzymuje. Na co dzień rzadko piszesz go samodzielnie: robią to algorytmy biblioteki.
+
+Nadawców łączy się w łańcuchy za pomocą operatora `|` i **algorytmów nadawców**:
+
+| Algorytm | Co robi |
+|----------|---------|
+| `schedule(planista)` | nadawca, który „startuje” pracę na danym planiście |
+| `just(wartosci…)` | nadawca natychmiast wysyłający podane wartości |
+| `then(funkcja)` | wykonuje funkcję na wyniku poprzedniego kroku (jak `transform`) |
+| `let_value(funkcja)` | funkcja zwraca **kolejnego nadawcę** (praca zależna od wyniku) |
+| `when_all(a, b, …)` | czeka na wszystkich nadawców i łączy ich wyniki |
+| `starts_on`, `continues_on`, `on` | zmieniają planistę, na którym pracuje dalszy ciąg |
+| `bulk(n, funkcja)` | wykonuje funkcję `n` razy równolegle |
+| `upon_error`, `let_error` | obsługa błędu |
+| `std::this_thread::sync_wait` | **uruchamia** łańcuch i blokuje wątek, aż się zakończy; zwraca wynik |
+
+##### Przykład: łańcuch obliczeń
+
+```cpp
+#include <execution>
+#include <iostream>
+#include <thread>
+
+namespace wyk = std::execution;                          // skrót nazwy przestrzeni
+
+int main()
+{
+    // planista dostarczany przez implementację: pula wątków systemu
+    wyk::scheduler auto planista = wyk::get_parallel_scheduler();
+
+    // OPIS pracy: nic jeszcze się nie wykonuje
+    wyk::sender auto praca = wyk::schedule(planista)             // zacznij na puli wątków
+                           | wyk::then([] { return 21; })        // krok 1: wynik 21
+                           | wyk::then([](int x) { return x * 2; });   // krok 2: 21 * 2
+
+    // URUCHOMIENIE i oczekiwanie na wynik; sync_wait zwraca std::optional<std::tuple<...>>
+    auto [wynik] = std::this_thread::sync_wait(std::move(praca)).value();
+
+    std::cout << wynik << "\n";                                  // 42
+}
+```
+Łączenie dwóch niezależnych prac, które mogą trwać równolegle:
+```cpp
+auto a = wyk::schedule(planista) | wyk::then([] { return 20; });
+auto b = wyk::schedule(planista) | wyk::then([] { return 22; });
+
+// when_all uruchamia a i b równolegle i przekazuje oba wyniki do następnego kroku
+auto suma = wyk::when_all(std::move(a), std::move(b))
+          | wyk::then([](int x, int y) { return x + y; });
+
+auto [wynik] = std::this_thread::sync_wait(std::move(suma)).value();    // 42
+```
+
+##### Korutyny jako nadawcy: `std::execution::task`
+
+Zamiast składać łańcuch operatorem `|`, można napisać zwykły kod sekwencyjny z `co_await` (patrz sekcja „Korutyny”) — typ `std::execution::task<T>` jest korutyną, która sama jest nadawcą:
+```cpp
+wyk::task<int> oblicz()
+{
+    int a = co_await wyk::just(20);        // czeka (bez blokowania wątku) na wynik nadawcy
+    int b = co_await wyk::just(22);
+    co_return a + b;
+}
+
+auto [wynik] = std::this_thread::sync_wait(oblicz()).value();    // 42
+```
+
+##### Anulowanie, błędy i zakresy asynchroniczne
+
+* każdy nadawca może zakończyć się na **trzy sposoby**: wartością, błędem albo „zatrzymaniem” (anulowaniem). Anulowanie korzysta ze znanych z C++20 `std::stop_token`/`std::stop_source`,
+* błędy nie przechodzą przez wyjątki, lecz osobny kanał — obsługuje je `upon_error` / `let_error`,
+* **zakresy asynchroniczne** (`std::execution::counting_scope`, `simple_counting_scope`, funkcje `spawn` i `associate`) pozwalają uruchomić pracę „w tle” i bezpiecznie poczekać na jej zakończenie,
+* `std::execution::run_loop` to prosta pętla zdarzeń, a `parallel_scheduler` — domyślna pula wątków implementacji.
+
+##### Uwagi praktyczne
+
+* Przestrzeń nazw `std::execution` istniała już od C++17 (zawiera `par`, `seq`, `par_unseq` — **polityki wykonania** równoległych algorytmów STL).
+  Dalsze elementy opisane tutaj dołączają się do niej, a polityki zostają bez zmian.
+* To model przede wszystkim dla bibliotek i zaawansowanych aplikacji. W zwykłym kodzie nadal wystarczą `std::jthread` i `std::async`, dopóki nie pojawi się potrzeba składania wielu asynchronicznych kroków.
+* W materiałach sprzed 2026 roku mechanizm występuje pod nazwą „senders/receivers” lub P2300; biblioteki referencyjne to **stdexec** (NVIDIA) i **beman::execution**.
+
+> **Dostępność:** na dzień pisania żadna z głównych bibliotek standardowych nie ma kompletnej implementacji (GCC 16 jej nie zawiera); do nauki i eksperymentów używa się bibliotek `stdexec` lub `beman::execution`.
+
 ***
 
 ### Typy krotek (Tuple types)
@@ -8929,6 +9419,83 @@ if (polacz("localhost", &surowy) == 0)
 polacz("localhost", std::out_ptr(polaczenie));
 ```
 
+#### (C++26): `std::indirect` i `std::polymorphic` — obiekty na stercie z semantyką wartości
+
+**Problem.** Jeśli klasa ma pole, które musi leżeć na stercie (bo jego typ jest niekompletny, bo jest bardzo duży albo — w przypadku dziedziczenia — bo jego typ dynamiczny jest nieznany),
+zwykle używa się `std::unique_ptr`. Ma on jednak **semantykę wskaźnika**, a nie wartości: nie da się go skopiować (klasa traci automatycznie generowany konstruktor kopiujący),
+a `const` obiektu nie przenosi się na wskazywany obiekt. Pisanie ręcznie kopiowania „głębokiego” to nudna, błędogenna robota.
+
+C++26 dodaje dwa opakowania (nagłówek `<memory>`), które przechowują obiekt na stercie, ale zachowują się jak **wartość**:
+
+##### `std::indirect<T>`
+
+Właściciel jednego obiektu typu `T` na stercie, który:
+
+* **kopiuje się głęboko** — kopia `indirect` tworzy nowy obiekt `T` (a nie drugi wskaźnik do tego samego),
+* **propaguje `const`** — przez stały `indirect` można odczytać obiekt, ale nie zmienić,
+* porównuje się jak wartość (operatory `==`, `<=>` porównują zawartość) i ma `std::hash`,
+* pozwala na **niekompletny typ** `T` w deklaracji pola (np. dla struktur rekurencyjnych i idiomu pimpl),
+* może znaleźć się w stanie „bez wartości” (ang. _valueless_) wyłącznie po przeniesieniu.
+```cpp
+#include <memory>
+#include <string>
+
+int main()
+{
+    std::indirect<std::string> a{"ala"};         // string na stercie, ale zachowanie jak zwykłej wartości
+    std::indirect<std::string> b = a;            // GŁĘBOKA KOPIA: b ma własny napis
+
+    *b = "ola";                                   // zmienia tylko b
+    // *a nadal równe "ala"
+
+    const std::indirect<std::string>& ca = a;
+    // *ca = "x";                                 // błąd kompilacji: const przenosi się na wskazywany obiekt
+}
+```
+Tak zbudowana klasa ma poprawne konstruktory: kopiujący, przenoszący i operatory przypisania wygenerowane automatycznie — czego nie dałoby `unique_ptr`.
+
+##### `std::polymorphic<T>`
+
+To samo, ale dla **hierarchii z funkcjami wirtualnymi**: przechowuje obiekt klasy pochodnej od `T`, a kopiowanie kopiuje obiekt o jego **rzeczywistym typie**
+(czyli rozwiązuje klasyczny problem „odcięcia” przy kopiowaniu przez wskaźnik do bazy):
+```cpp
+struct Ksztalt
+{
+    virtual ~Ksztalt() = default;
+    virtual double pole() const = 0;
+};
+
+struct Kolo : Ksztalt
+{
+    double promien;
+    explicit Kolo(double r) : promien(r) {}
+    double pole() const override { return 3.14159 * promien * promien; }
+};
+
+struct Kwadrat : Ksztalt
+{
+    double bok;
+    explicit Kwadrat(double b) : bok(b) {}
+    double pole() const override { return bok * bok; }
+};
+
+int main()
+{
+    // in_place_type<Kolo> wskazuje, jakiego typu pochodnego obiekt ma powstać
+    std::polymorphic<Ksztalt> ksztalt{std::in_place_type<Kolo>, 2.0};
+
+    std::polymorphic<Ksztalt> kopia = ksztalt;    // kopiuje obiekt typu Kolo (a nie "odcięty" Ksztalt)
+
+    double p = kopia->pole();                      // wywołanie wirtualne — pole koła
+}
+```
+Dzięki temu klasa zawierająca `std::polymorphic<Ksztalt>` kopiuje się poprawnie bez ręcznego pisania metody `klonuj()` (tzw. idiom _virtual clone_).
+
+**Kiedy czego użyć:** zwykły obiekt — pole bezpośrednio; obiekt na stercie z semantyką wartości — `indirect`; to samo dla hierarchii wirtualnej — `polymorphic`; wyłączna własność bez kopiowania — `unique_ptr`; współdzielenie — `shared_ptr`.
+Oba typy mają wersje z alokatorem pamięciowym (`std::pmr::indirect`, `std::pmr::polymorphic`).
+
+> **Dostępność:** GCC 16 (`-std=c++26`).
+
 ***
 
 ### Rozszerzalny mechanizm liczb losowych (Extensible random number facility)
@@ -9165,9 +9732,57 @@ int wynik = dodajDziesiec(5); // 15
 
 **C++26**
 
-* `std::copyable_function` — wersja `std::move_only_function` dla obiektów kopiowalnych (następca `std::function`).
-* `std::function_ref` — lekki, **niewłaścicielski** widok na obiekt wywoływalny (nie alokuje pamięci;
-  odpowiednik `std::string_view` dla funkcji).
+* `std::copyable_function` i `std::function_ref` — patrz sekcja „(C++26): `std::function_ref` i `std::copyable_function`” poniżej.
+
+#### (C++26): `std::function_ref` i `std::copyable_function`
+
+##### `std::function_ref` — niewłaścicielski widok na funkcję
+
+`std::function` i `std::move_only_function` **przechowują** kopię obiektu wywoływalnego (a więc mogą alokować pamięć i kopiować lambdę). Gdy funkcja tylko **przyjmuje** wywołanie jako parametr
+i wywołuje je od razu (jak algorytmy), takie przechowywanie jest zbędnym kosztem. `std::function_ref` (nagłówek `<functional>`) to lekka referencja na obiekt wywoływalny —
+analogicznie do tego, jak `std::string_view` jest widokiem na napis, a nie jego kopią:
+```cpp
+#include <functional>
+#include <vector>
+
+// Przyjmuje dowolną funkcję wywoływaną z int. function_ref nie alokuje i nie kopiuje lambdy.
+void dla_kazdego(const std::vector<int>& dane, std::function_ref<void(int)> akcja)
+{
+    for (int x : dane)
+    {
+        akcja(x);
+    }
+}
+
+int main()
+{
+    std::vector<int> dane = {1, 2, 3};
+    int suma = 0;
+
+    dla_kazdego(dane, [&suma](int x) { suma += x; });   // lambda żyje do końca całego wyrażenia — wystarczy
+}
+```
+Cechy:
+
+* obiekt jest trywialnie kopiowalny i ma rozmiar dwóch wskaźników,
+* można podać też `noexcept` i `const` w sygnaturze: `std::function_ref<int(int) const noexcept>`,
+* do funkcji składowych lub funkcji znanych w czasie kompilacji służy `std::nontype<&Klasa::metoda>` (bez dodatkowego wskaźnika).
+
+> **Uwaga — życie obiektu:** `function_ref` **nie przedłuża** życia obiektu wywoływalnego. Dobrze nadaje się na **parametr funkcji**, ale nie do zapisania w polu klasy ani zwrócenia z funkcji,
+> jeśli wskazuje na tymczasową lambdę — referencja zawisłaby i wywołanie byłoby niezdefiniowanym zachowaniem. Do przechowywania służy `std::copyable_function` lub `std::move_only_function`.
+
+##### `std::copyable_function` — następca `std::function`
+
+`std::copyable_function` (nagłówek `<functional>`) to „poprawiony `std::function`” zbudowany według tych samych zasad co `std::move_only_function` z C++23:
+
+* poprawnie obsługuje `const`, `noexcept` i kwalifikatory referencji w sygnaturze: `std::copyable_function<int(int) const>`,
+* wywołanie pustego obiektu to niezdefiniowane zachowanie (a nie wyjątek), co upraszcza i przyspiesza kod,
+* nie ma `target_type()` i `target()` (bez RTTI),
+* jest **kopiowalny**, więc zastępuje `std::function` w nowym kodzie (wymaga kopiowalnej lambdy, w odróżnieniu od `move_only_function`).
+
+Wybór: tylko wywołać natychmiast — `function_ref`; przechować i kopiować — `copyable_function`; przechować tylko jedną sztukę (lambda z `unique_ptr`) — `move_only_function`.
+
+> **Dostępność:** GCC 16 (`-std=c++26`).
 
 ***
 
