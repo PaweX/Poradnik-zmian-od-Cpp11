@@ -7456,6 +7456,23 @@ loguj("Wartość: {}", 42);       // OK
 * szerokość pola (`{:10}`) jest liczona według szerokości znaków Unicode — znaki „szerokie” (np. chińskie) zajmują dwie kolumny,
 * znakiem wypełnienia (`{:*^10}`) może być dowolny znak Unicode, także zapisywany w UTF-8 na wielu bajtach.
 
+##### (C++26): `std::runtime_format`, `std::println()` i inne zmiany formatowania
+
+* **Wzorce znane dopiero w czasie działania.** `std::format` sprawdza wzorzec już podczas kompilacji, więc nie przyjmie napisu wczytanego z pliku lub od użytkownika.
+  C++26 daje do tego jawne narzędzie `std::runtime_format`:
+```cpp
+std::string wzorzec = wczytaj_wzorzec_z_pliku();                 // np. "Wartosc: {}"
+std::string tekst = std::format(std::runtime_format(wzorzec), 42);
+```
+  Poprzednio trzeba było użyć `std::vformat` i `std::make_format_args`. Błędny wzorzec zgłasza wyjątek `std::format_error` w czasie działania.
+* **`std::println()` bez argumentów** wypisuje pustą linię (w C++23 trzeba było pisać `std::println("")`).
+* **`std::formatter<std::filesystem::path>`** — ścieżki można wprost wypisywać przez `std::format` i `std::print`: `std::println("{}", sciezka);`.
+* **`std::to_string` i `std::to_wstring` używają `std::format`.** Dla liczb całkowitych wynik się nie zmienia, ale dla liczb zmiennoprzecinkowych tak:
+  `std::to_string(0.5)` zwraca teraz `"0.5"` (do C++23 — `"0.500000"`, bo wynik odpowiadał `printf("%f")`), a `std::to_string(1.0 / 3)` — najkrótszy zapis, który odtwarza liczbę.
+  Kod, który polegał na sześciu miejscach po przecinku, trzeba poprawić (np. `std::format("{:.6f}", x)`).
+* Wywołania `std::make_format_args` przyjmują tylko **lvalue** (tymczasowych wartości nie da się już przekazać — wcześniej prowadziło to do wiszących referencji).
+* Dodano funkcje składowe `visit` do `std::basic_format_arg` (użyteczne w formatowaniu własnych typów).
+
 ***
 
 #### (C++23): nowe widoki i algorytmy zakresów
@@ -8191,6 +8208,170 @@ Koszt jest niewielki: Google podało średnio 0,3% spowolnienia w całej swojej 
 
 Zalecenie: w nowych projektach włączaj tryb utwardzony przynajmniej w wersjach testowych i w kodzie przetwarzającym dane z zewnątrz.
 
+#### (C++26): drobne rozszerzenia biblioteki
+
+Poniżej mniejsze dodatki do biblioteki standardowej C++26, które nie wymagały osobnych sekcji.
+
+##### `std::constant_wrapper` — stałe zachowane w typie
+
+Parametr `constexpr` funkcji jest wewnątrz niej zwykłą zmienną — kompilator „zapomina”, że wartość była stałą, więc nie da się jej użyć np. jako rozmiaru tablicy.
+Już C++11 miał `std::integral_constant`, który przenosi wartość w typie, ale był niewygodny: działania na nim dawały zwykłe liczby.
+`std::constant_wrapper<V>` (nagłówek `<utility>`), z krótkim zapisem `std::cw<V>`, pamiętają stałą w typie, a **wynik każdego działania też jest stałą** zapisaną w typie:
+```cpp
+#include <type_traits>
+#include <utility>
+
+constexpr auto a = std::cw<40>;                    // wartość 40 zapisana w typie
+constexpr auto b = std::cw<2>;
+
+constexpr auto suma = a + b;                       // wynik to też stała: typ std::constant_wrapper<42>
+static_assert(std::is_same_v<std::remove_const_t<decltype(suma)>, std::constant_wrapper<42>>);
+
+int tablica[suma];                                 // suma zamienia się na int, więc można jej użyć jako rozmiaru
+```
+Obiekt `constant_wrapper` zamienia się niejawnie na swoją wartość, a operatory (łącznie z wywołaniem funkcji i `[]`) działają, jeśli działa operacja na wartości.
+Wykorzystują go inne elementy C++26, m.in. `std::function_ref` (przekazanie funkcji znanej w czasie kompilacji) oraz wycinanie fragmentów w `std::submdspan`.
+
+##### `std::text_encoding` — kodowanie znaków
+
+Nagłówek `<text_encoding>` pozwala **zapytać, jakiego kodowania znaków używa program** — bez zgadywania z ustawień regionalnych i bez funkcji systemowych:
+```cpp
+#include <iostream>
+#include <text_encoding>
+
+int main()
+{
+    // kodowanie literałów napisowych ustalone w czasie kompilacji (zwykle UTF-8)
+    constexpr std::text_encoding literalne = std::text_encoding::literal();
+
+    // kodowanie środowiska uruchomieniowego (np. terminala), sprawdzane w czasie działania
+    std::text_encoding srodowisko = std::text_encoding::environment();
+
+    std::cout << "Literaly: " << literalne.name() << "\n";
+    std::cout << "Srodowisko: " << srodowisko.name() << "\n";
+
+    if (srodowisko == std::text_encoding::UTF8)       // porównanie ze znanym kodowaniem
+    {
+        std::cout << "Terminal obsluguje UTF-8\n";
+    }
+}
+```
+Obiekt zawiera nazwę, numer z rejestru IANA (`mib()`) i listę nazw alternatywnych (`aliases()`); jest trywialnie kopiowalny.
+
+##### Arytmetyka nasycona (saturation arithmetic)
+
+Zwykłe dodawanie liczb całkowitych z przepełnieniem jest dla typów ze znakiem **niezdefiniowanym zachowaniem**, a dla bez znaku „zawija się” od zera.
+Czasem potrzebne jest trzecie zachowanie: wynik **zatrzymuje się na granicy typu** (jak jasność piksela, która nie może przekroczyć 255). Nagłówek `<numeric>` dostarcza funkcje `add_sat`, `sub_sat`, `mul_sat` i `div_sat` oraz `saturate_cast`:
+```cpp
+#include <numeric>
+
+unsigned char jasnosc = std::add_sat<unsigned char>(200, 100);   // 255 (a nie 44, jak przy zawijaniu)
+
+signed char maly = std::saturate_cast<signed char>(1000);         // 127 — wartość przycięta do zakresu typu
+```
+
+##### `std::is_within_lifetime` i nowe cechy typów
+
+* `std::is_within_lifetime(wskaznik)` (nagłówek `<type_traits>`) — odpowiada na pytanie: **czy obiekt, na który wskazuje wskaźnik, jest teraz żywy**?
+  Działa tylko w czasie kompilacji i pozwala sprawdzić, która składowa **unii** jest aktywna — co w `constexpr` było wcześniej niemożliwe:
+```cpp
+union Wartosc
+{
+    int calkowita;
+    float rzeczywista;
+};
+
+constexpr bool czy_calkowita(const Wartosc& w)
+{
+    return std::is_within_lifetime(&w.calkowita);   // true, jeśli aktywną składową jest "calkowita"
+}
+
+constexpr Wartosc w{.calkowita = 5};
+static_assert(czy_calkowita(w));
+```
+* `std::is_virtual_base_of_v<Baza, Pochodna>` — czy `Baza` jest **wirtualną** klasą bazową `Pochodna`,
+* `std::is_sufficiently_aligned<N>(wskaznik)` — czy wskaźnik jest wyrównany do `N` bajtów (przydatne przy SIMD i `aligned_accessor`).
+
+##### Napisy: współpraca z `std::string_view`
+
+W C++17 dodano `std::string_view`, ale część standardowych klas nadal go nie rozumiała i wymagała zbędnego tworzenia tymczasowego `std::string`. C++26 uzupełnia luki:
+```cpp
+std::string imie = "ala";
+std::string_view dopisek = " ma kota";
+
+std::string razem = imie + dopisek;                 // łączenie std::string i std::string_view (wcześniej błąd)
+
+std::istringstream strumien{dopisek};               // strumień budowany z std::string_view
+std::bitset<8> bity{std::string_view{"1010"}};      // bitset z std::string_view
+```
+
+##### Debugowanie: `<debugging>` i ulepszone `assert`
+
+Nagłówek `<debugging>` zawiera trzy funkcje przenośnej współpracy z debuggerem (dotąd każdy system miał własne: `__debugbreak`, `raise(SIGTRAP)` itd.):
+
+* `std::is_debugger_present()` — czy program jest uruchomiony pod debuggerem,
+* `std::breakpoint()` — zatrzymuje program tak, jakby ustawiono w tym miejscu punkt przerwania,
+* `std::breakpoint_if_debugging()` — zatrzymuje tylko wtedy, gdy debugger jest podłączony:
+```cpp
+#include <debugging>
+
+void obsluz_blad()
+{
+    std::breakpoint_if_debugging();   // pod debuggerem: stop; bez debuggera: nic się nie dzieje
+}
+```
+Makro `assert` (z `<cassert>`) przyjmuje teraz dowolną liczbę argumentów, więc przecinki wewnątrz klamer nie psują już wywołania:
+```cpp
+assert(wektor == std::vector<int>{1, 2, 3});   // C++26: poprawne; wcześniej makro widziało "za dużo argumentów"
+```
+
+##### Więcej `constexpr` w bibliotece
+
+Lista funkcji i klas, które można używać w obliczeniach w czasie kompilacji, jest dłuższa:
+
+* kolejne kontenery i adaptery kontenerów (`std::map`, `std::set`, `std::deque`, `std::list`, `std::queue`, `std::stack`, `std::priority_queue` i pokrewne),
+* stabilne sortowanie (`std::stable_sort`, `std::stable_partition`, `std::inplace_merge`),
+* `std::atomic` i `std::atomic_ref`,
+* algorytmy na niezainicjowanej pamięci (`std::uninitialized_copy`, `std::uninitialized_fill` itd.),
+* klasy wyjątków (`std::exception`, `std::bad_alloc`…) — razem z możliwością rzucania i łapania wyjątków w `constexpr` (patrz sekcja o `constexpr`),
+* `std::inplace_vector`.
+```cpp
+constexpr int suma_kluczy()
+{
+    std::map<int, std::string> mapa = {{1, "a"}, {2, "b"}};   // mapa w czasie kompilacji
+    int suma = 0;
+    for (const auto& [klucz, wartosc] : mapa)
+    {
+        suma += klucz;
+    }
+    return suma;
+}
+
+static_assert(suma_kluczy() == 3);
+```
+
+##### Biblioteka wolnostojąca (freestanding)
+
+**Implementacja wolnostojąca** to taka, która działa bez systemu operacyjnego (mikrokontrolery, jądra systemów) i dostarcza tylko część biblioteki standardowej.
+C++26 znacznie poszerza ten podzbiór: dochodzą m.in. fragmenty `<algorithm>`, `<numeric>`, `<random>`, `<memory>`, klasy `std::span`, `std::expected`, `std::optional`,
+część `<charconv>`, `<cstring>`, `<cwchar>`, `std::char_traits` i `std::errc`, a operator `::operator new` staje się opcjonalny. Funkcja `std::strtok` została z tego podzbioru usunięta.
+Dla kodu wbudowanego oznacza to, że więcej standardowych narzędzi działa bez bibliotek zewnętrznych.
+
+##### Drobne dodatki
+
+* `std::span::at(indeks)` — dostęp z kontrolą zakresu (jak `vector::at`; zgłasza `std::out_of_range`); `std::span` można też tworzyć z listy inicjalizacyjnej,
+* `std::weak_ptr` jako klucz w kontenerach nieuporządkowanych — dzięki funkcjom `std::owner_hash` i `std::owner_equal`,
+* `std::complex` obsługuje protokół krotek: `auto [re, im] = liczba;` oraz `std::get<0>(liczba)`,
+* `std::variant::visit` i `std::basic_format_arg::visit` jako **funkcje składowe**: `wariant.visit(funkcja)`,
+* `std::monostate` jest w nagłówku `<utility>` (a nie tylko w `<variant>`),
+* algorytmy przyjmują listę klamrową jako wartość: `std::ranges::find(wektor_par, {1, 2})`,
+* `std::bind_front<&funkcja>(…)`, `std::bind_back<…>` i `std::not_fn<…>` przyjmują wywoływalny obiekt także jako parametr szablonu (bez przechowywania wskaźnika),
+* `std::atomic_ref::address()` — adres obiektu, na który wskazuje `atomic_ref`,
+* uchwyty natywne (`native_handle()`) w strumieniach plikowych, analogicznie jak w `std::thread` (np. deskryptor pliku w POSIX),
+* nowe przedrostki SI w `std::ratio`: `quecto`, `ronto`, `ronna`, `quetta`,
+* funkcje skrótu (`std::hash`) dla typów z `<chrono>` (np. `std::chrono::seconds`, `time_point`),
+* porównania `std::reference_wrapper` i poprawione ograniczenia porównań `std::pair`, `std::tuple`, `std::optional`, `std::variant`.
+
 ***
 
 ### Mechanizmy wielowątkowe (threading facilities)
@@ -8806,6 +8987,89 @@ atomowa++;                            // operacja atomowa
 ```
 * `std::atomic<std::shared_ptr<T>>` i `std::atomic<std::weak_ptr<T>>` — patrz sekcja o inteligentnych wskaźnikach,
 * domyślny konstruktor `std::atomic<T>` inicjalizuje wartość (przed C++20 zmienna miała wartość nieokreśloną).
+
+#### Uzupełnienie (C++26): nowe operacje atomowe
+
+* **`fetch_max` i `fetch_min`** — atomowo ustawiają wartość na większą (mniejszą) z dotychczasowej i podanej, zwracając wartość poprzednią.
+  Dotąd wymagało to pętli z `compare_exchange`; dostępne dla `std::atomic` i `std::atomic_ref` (liczby całkowite i wskaźniki):
+```cpp
+std::atomic<int> maksimum = 0;
+
+void zglos(int wartosc)
+{
+    maksimum.fetch_max(wartosc);    // atomowo: maksimum = max(maksimum, wartosc)
+}
+```
+* `std::atomic_ref::address()` zwraca adres obiektu, do którego `atomic_ref` się odnosi,
+* `std::atomic` i `std::atomic_ref` mogą mieć typ z kwalifikatorem `const` (np. `std::atomic_ref<const int>` — odczyt bez zapisu),
+* `std::atomic` i `std::atomic_ref` działają w `constexpr`.
+
+#### (C++26): bezpieczne zwalnianie pamięci bez blokad — wskaźniki hazardowe i RCU
+
+W strukturach „bez blokad” (ang. _lock-free_) pojawia się trudny problem: wątek A czyta węzeł, a wątek B w tym czasie go usuwa i zwalnia pamięć. Wątek A trzyma wtedy wiszący wskaźnik.
+Nie można więc po prostu użyć `delete`, a `std::shared_ptr` z licznikiem odwołań bywa zbyt wolny. C++26 dodaje dwa **standardowe mechanizmy bezpiecznego odzyskiwania pamięci**. Oba są przeznaczone głównie dla autorów bibliotek.
+
+##### Wskaźniki hazardowe (`<hazard_pointer>`)
+
+Wątek czytający **ogłasza**, którego obiektu używa („wskaźnik hazardowy”). Wątek usuwający nie zwalnia obiektu od razu, tylko go **wycofuje** (`retire`), a biblioteka zwolni go, gdy nikt już go nie chroni:
+```cpp
+#include <atomic>
+#include <hazard_pointer>
+
+struct Wezel : std::hazard_pointer_obj_base<Wezel>      // klasa bazowa dostarcza funkcję retire()
+{
+    int wartosc;
+};
+
+std::atomic<Wezel*> glowa{nullptr};
+
+int odczytaj()
+{
+    std::hazard_pointer ochrona = std::make_hazard_pointer();   // zajmuje "slot" ochrony
+    Wezel* w = ochrona.protect(glowa);                          // chroni obiekt, który wskazuje glowa
+    return w ? w->wartosc : -1;                                 // bezpieczny odczyt
+}   // destruktor zdejmuje ochronę
+
+void usun()
+{
+    Wezel* stary = glowa.exchange(nullptr);
+    if (stary)
+    {
+        stary->retire();      // zwolnienie nastąpi dopiero, gdy żaden wskaźnik hazardowy nie chroni węzła
+    }
+}
+```
+
+##### RCU (`<rcu>`)
+
+RCU (ang. _Read-Copy-Update_ — czytaj, kopiuj, aktualizuj) sprawdza się, gdy dane są **czytane bardzo często, a zmieniane rzadko** (konfiguracja, tablice routingu).
+Czytający wchodzą w „sekcję czytania” praktycznie bez kosztów, a piszący tworzy nową wersję danych, podmienia wskaźnik i wycofuje starą wersję, która zostanie zniszczona po zakończeniu wszystkich bieżących odczytów:
+```cpp
+#include <atomic>
+#include <rcu>
+
+struct Konfiguracja
+{
+    int limit;
+};
+
+std::atomic<Konfiguracja*> biezaca{new Konfiguracja{10}};
+
+int czytaj_limit()
+{
+    std::rcu_reader czytajacy;                  // początek sekcji czytania (RAII; koniec w destruktorze)
+    return biezaca.load()->limit;
+}
+
+void ustaw_limit(int nowy)
+{
+    Konfiguracja* nowa = new Konfiguracja{nowy};
+    Konfiguracja* stara = biezaca.exchange(nowa);    // czytający od teraz widzą nową wersję
+    std::rcu_retire(stara);                          // starą zniszczy biblioteka, gdy skończą się odczyty
+}
+```
+
+> **Dostępność:** biblioteki referencyjne to Folly (wskaźniki hazardowe) i liburcu; w głównych bibliotekach standardowych brak jeszcze pełnych implementacji.
 
 #### (C++26): `std::execution` — asynchroniczne programowanie z nadawcami i odbiorcami
 
@@ -9580,6 +9844,22 @@ std::shuffle(v.begin(), v.end(), silnik); // tasowanie z użyciem silnika
 * **C++20** — pojęcie `std::uniform_random_bit_generator` (wymagania wobec silników) oraz
   warianty algorytmów w przestrzeni `std::ranges` (`std::ranges::shuffle`, `std::ranges::sample`).
 
+#### Uzupełnienie (C++26): `std::philox_engine`
+
+Do silników liczb pseudolosowych (`mt19937`, `minstd_rand` itd.) C++26 dodaje `std::philox_engine` — silnik **oparty na liczniku** (ang. _counter-based_). Zamiast zmieniać duży stan wewnętrzny, oblicza każdą wartość z licznika i klucza.
+Dzięki temu można **szybko przeskoczyć** do dowolnego miejsca sekwencji (`discard`), a niezależne wątki mogą łatwo dostać różne, nienakładające się strumienie liczb (każdy wątek używa innego klucza lub zakresu licznika) — co jest ważne w obliczeniach równoległych i na GPU.
+Predefiniowane typy to `std::philox4x32` i `std::philox4x64`:
+```cpp
+#include <random>
+
+std::philox4x32 generator{12345};                       // ziarno
+std::uniform_int_distribution<int> kostka{1, 6};
+
+int rzut = kostka(generator);                           // użycie tak samo jak mt19937
+generator.discard(1'000'000);                           // przeskok o milion wartości
+```
+Poprawiono też specyfikację `std::generate_canonical`: wynik **nigdy nie jest równy** 1,0 (poprzednie sformułowanie w skrajnych przypadkach na to pozwalało).
+
 ***
 
 ### Wrapper reference (opakowanie referencji)
@@ -9766,7 +10046,8 @@ Cechy:
 
 * obiekt jest trywialnie kopiowalny i ma rozmiar dwóch wskaźników,
 * można podać też `noexcept` i `const` w sygnaturze: `std::function_ref<int(int) const noexcept>`,
-* do funkcji składowych lub funkcji znanych w czasie kompilacji służy `std::nontype<&Klasa::metoda>` (bez dodatkowego wskaźnika).
+* do funkcji składowych lub funkcji znanych w czasie kompilacji służy `std::cw<&Klasa::metoda>` (patrz `std::constant_wrapper` w sekcji „drobne rozszerzenia biblioteki”);
+  obiekt, na rzecz którego wywoła się funkcję, podaje się jako drugi argument: `std::function_ref<int()> f(std::cw<&Klasa::metoda>, obiekt);`.
 
 > **Uwaga — życie obiektu:** `function_ref` **nie przedłuża** życia obiektu wywoływalnego. Dobrze nadaje się na **parametr funkcji**, ale nie do zapisania w polu klasy ani zwrócenia z funkcji,
 > jeśli wskazuje na tymczasową lambdę — referencja zawisłaby i wywołanie byłoby niezdefiniowanym zachowaniem. Do przechowywania służy `std::copyable_function` lub `std::move_only_function`.
@@ -10125,6 +10406,31 @@ LOGUJ("wartosc: %d\n", 5);  // std::printf("wartosc: %d\n", 5)
 ### C++14
 
 C++14 nie wprowadził zmian w tej sekcji.
+
+### C++26
+
+C++26 dodaje dwa kolejne nagłówki z C23:
+
+* `<stdbit.h>` — funkcje bitowe w stylu C (`stdc_count_ones`, `stdc_leading_zeros`, `stdc_bit_width` itd.). Odpowiednikami w C++ są funkcje z `<bit>` (C++20: `std::popcount`, `std::countl_zero`, `std::bit_width`);
+  nowy nagłówek służy do tego, żeby ten sam kod mógł być kompilowany jako C i C++:
+```cpp
+#include <stdbit.h>
+
+unsigned ile = stdc_count_ones(0xFFu);      // 8 — liczba jedynek w liczbie
+```
+* `<stdckdint.h>` — **arytmetyka ze sprawdzaniem przepełnienia**: `ckd_add`, `ckd_sub` i `ckd_mul` zapisują wynik do zmiennej i zwracają `true`, jeśli doszło do przepełnienia:
+```cpp
+#include <stdckdint.h>
+
+int wynik;
+bool przepelnienie = ckd_add(&wynik, 2147483647, 1);   // true — wynik nie mieści się w int
+
+if (przepelnienie)
+{
+    // obsłuż błąd zamiast polegać na niezdefiniowanym zachowaniu przy przepełnieniu ze znakiem
+}
+```
+Funkcje działają dla dowolnych typów całkowitych, także mieszanych (np. dodanie `unsigned` do `int` z zapisem do `long`).
 
 ***
 
