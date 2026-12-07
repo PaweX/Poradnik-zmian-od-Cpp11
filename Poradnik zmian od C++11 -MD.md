@@ -4037,7 +4037,7 @@ int x = kc.at(0);      // zwraca const int&
 int y = Kolekcja{ {7, 8} }.at(1);   // zwraca int&& (obiekt tymczasowy)
 ```
 
-###### Rekurencyjne lambdy
+##### Rekurencyjne lambdy
 
 Jawny parametr obiektu pozwala lambdzie odwołać się do samej siebie bez `std::function`:
 ```cpp
@@ -4049,7 +4049,7 @@ auto silnia = [](this auto&& self, int n) -> int
 int wynik = silnia(5);   // 120
 ```
 
-###### Zastępstwo dla CRTP
+##### Zastępstwo dla CRTP
 
 Wzorzec CRTP (Curiously Recurring Template Pattern) służył do wywoływania metod klasy
 pochodnej z klasy bazowej bez funkcji wirtualnych. Wymagał szablonu klasy i `static_cast`:
@@ -4084,7 +4084,7 @@ struct B : Baza
 };
 ```
 
-###### Zasady i ograniczenia
+##### Zasady i ograniczenia
 
 * parametr z `this` musi być **pierwszym** parametrem funkcji,
 * funkcja z jawnym parametrem obiektu **nie może być** `static`, `virtual`
@@ -4095,7 +4095,7 @@ struct B : Baza
 * wskaźnik do takiej funkcji składowej (`&Klasa::funkcja`) jest zwykłym wskaźnikiem do funkcji
   z jawnym pierwszym parametrem.
 
-###### `std::forward_like`
+##### `std::forward_like`
 
 `std::forward_like<T>(x)` (nagłówek `<utility>`) zwraca `x` z takim samym `const` i taką samą kategorią
 wartości (l-wartość/r-wartość), jaką ma typ `T`. Jest to uogólnienie `std::forward`
@@ -10361,6 +10361,12 @@ Standard **C++11** wprowadził zestaw zmian mających na celu poprawę zgodnośc
 
 ***
 
+### C++14
+
+C++14 nie wprowadził zmian w tej sekcji.
+
+***
+
 ### C++17
 
 #### Preprocesor
@@ -10375,6 +10381,24 @@ Standard **C++11** wprowadził zestaw zmian mających na celu poprawę zgodnośc
   #endif
 ```
   Przydatne przy pisaniu kodu przenośnego między kompilatorami i standardami.
+
+***
+
+### C++20
+
+#### Preprocesor
+
+* `__VA_OPT__(treść)` — w makrach wariadycznych treść jest wstawiana tylko wtedy, gdy lista `__VA_ARGS__`
+  nie jest pusta. Rozwiązuje to problem „zbędnego przecinka” przy wywołaniu makra bez dodatkowych argumentów:
+```cpp
+#define LOGUJ(format, ...) std::printf(format __VA_OPT__(,) __VA_ARGS__)
+
+LOGUJ("start\n");           // std::printf("start\n")           — bez zbędnego przecinka
+LOGUJ("wartosc: %d\n", 5);  // std::printf("wartosc: %d\n", 5)
+```
+
+* `__has_cpp_attribute(nazwa)` — sprawdza w preprocesorze, czy kompilator zna dany atrybut
+  (analogicznie do `__has_include` z C++17).
 
 ***
 
@@ -10419,28 +10443,6 @@ void f()
   Pozwala dzielić kod między C a C++ (nagłówki wspólne dla obu języków).
 
 ***
-
-### C++20
-
-#### Preprocesor
-
-* `__VA_OPT__(treść)` — w makrach wariadycznych treść jest wstawiana tylko wtedy, gdy lista `__VA_ARGS__`
-  nie jest pusta. Rozwiązuje to problem „zbędnego przecinka” przy wywołaniu makra bez dodatkowych argumentów:
-```cpp
-#define LOGUJ(format, ...) std::printf(format __VA_OPT__(,) __VA_ARGS__)
-
-LOGUJ("start\n");           // std::printf("start\n")           — bez zbędnego przecinka
-LOGUJ("wartosc: %d\n", 5);  // std::printf("wartosc: %d\n", 5)
-```
-
-* `__has_cpp_attribute(nazwa)` — sprawdza w preprocesorze, czy kompilator zna dany atrybut
-  (analogicznie do `__has_include` z C++17).
-
-***
-
-### C++14
-
-C++14 nie wprowadził zmian w tej sekcji.
 
 ### C++26
 
