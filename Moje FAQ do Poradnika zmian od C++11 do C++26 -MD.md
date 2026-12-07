@@ -1,6 +1,6 @@
-# Dodatek - moje FAQ
+# Dodatek - FAQ
 
-## `std::move` - czy mogę przenieść obiekt lokalny do globalnego?
+## `std::move` - czy można przenieść obiekt lokalny do globalnego?
 
 Krótka odpowiedź: **tak, można przenieść obiekt lokalny do globalnego**, ale **tylko wtedy, gdy obiekt globalny potrafi przejąć zasób** (przez konstruktor przenoszący lub przenoszący operator przypisania).
 Natomiast **nie można „przenieść życia” obiektu** — jego _czas życia_ pozostaje lokalny.
@@ -37,7 +37,7 @@ To działa, bo:
 * `lokalnyNapis` istnieje tylko w `funkcja()`,
 * ale **zasób** (bufor napisu) może zostać zabrany z `lokalnyNapis` i przekazany do `globalnyNapis`.
 
-Uwaga: większość implementacji `std::string` przechowuje bardzo krótkie napisy (np. do 15 znaków) wewnątrz samego obiektu, bez sterty (tzw. _small string optimization_). Dla takich napisów „przeniesienie" oznacza po prostu skopiowanie kilku bajtów. Poniższe rozważania dotyczą napisów, które trafiły na stertę.
+> **Uwaga:** większość implementacji `std::string` przechowuje bardzo krótkie napisy (np. do 15 znaków) wewnątrz samego obiektu, bez sterty (tzw. _small string optimization_). Dla takich napisów „przeniesienie" oznacza po prostu skopiowanie kilku bajtów. Poniższe rozważania dotyczą napisów, które trafiły na stertę.
 
 ***
 
@@ -338,4 +338,4 @@ Dla trudniejszych przypadków stosowano bardzo skomplikowane triki metaprogramis
 > **W C++03 nie istniało `decltype`.**
 > Jedynym zbliżonym mechanizmem było niestandardowe rozszerzenie kompilatora `typeof` (np. w GCC), które pozwalało pobrać typ wyrażenia, ale nie było częścią standardu i nie miało tak precyzyjnych reguł jak `decltype` w C++11.
 
-Uwaga: w języku C słowo `typeof` zostało ustandaryzowane dopiero w C23. C++ go nie przejął — odpowiednikiem w C++ jest `decltype`.
+> **Uwaga:** w języku C słowo `typeof` zostało ustandaryzowane dopiero w C23. C++ go nie przejął — odpowiednikiem w C++ jest `decltype`.
