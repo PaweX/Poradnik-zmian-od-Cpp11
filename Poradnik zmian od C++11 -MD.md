@@ -298,7 +298,7 @@ Przenoszenie umożliwia:
 
 ***
 _Zobacz też:_
-* **`std::move` - czy mogę przenieść obiekt lokalny do globalnego?**
+* **`std::move` - czy można przenieść obiekt lokalny do globalnego?**
 ***
 
 ##### Perfect forwarding (perfekcyjne przekazywanie)
