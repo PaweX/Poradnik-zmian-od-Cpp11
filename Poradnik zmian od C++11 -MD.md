@@ -9,6 +9,22 @@ wprowadzone w C++11, C++14, C++17, C++20, C++23 oraz C++26.
 > poprawki, a drugie głosowanie jeszcze trwa. Oznaczenie „C++26” opisuje więc stan niemal ostateczny, ale szczegóły mogą się jeszcze nieznacznie zmienić.
 > Większość nowości C++26 obsługuje dziś w pełni jedynie GCC 16 (kwiecień 2026).
 
+## Jak czytać ten poradnik
+
+Poradnik jest uporządkowany **tematycznie**, a nie chronologicznie. Podstawą jest standard C++11 — to on wprowadził większość zmian, które odróżniają współczesny C++ od C++03.
+Nowości z późniejszych standardów (C++14, C++17, C++20, C++23, C++26) dopisane są **przy temacie, którego dotyczą**: jako osobne podrozdziały lub krótkie uzupełnienia.
+Dzięki temu możesz prześledzić rozwój każdej funkcji od jej pierwszego pojawienia się aż do dziś. Wersję standardu widać w nagłówkach, np. `(C++17)`, `(C++20)`, `(C++23)`, `(C++26)`.
+
+Układ dokumentu:
+
+1. **Rozszerzenia rdzenia języka** — zmiany w samym języku (składnia, typy, szablony, moduły, korutyny, refleksja…),
+2. **Zmiany w standardowej bibliotece** — nowe kontenery, algorytmy, wątki, formatowanie, zakresy i inne,
+3. **Zgodność z C** — co C++ przejął z kolejnych wersji języka C,
+4. **Funkcje usunięte lub przestarzałe** — zestawienie tego, czego nie należy już używać, uporządkowane według standardów.
+
+Przykłady kodu są opatrzone komentarzami; polskie nazwy służą tu tylko ułatwieniu czytania — w prawdziwych programach nazwy standardowe (`std::vector`, `std::move`) oczywiście pozostają angielskie.
+Przy najnowszych elementach (C++26) pojawiają się krótkie uwagi o dostępności w kompilatorach, bo nie wszystko jest jeszcze powszechnie obsługiwane.
+
 ## Cele projektowe C++11:
 
 **Komitet projektowy starał się trzymać kilku kluczowych założeń:**
@@ -22,6 +38,10 @@ wprowadzone w C++11, C++14, C++17, C++20, C++23 oraz C++26.
 * Ułatwienie nauczania i nauki C++ bez odbierania zaawansowanym programistom potrzebnych im mechanizmów
 
 Duża uwaga poświęcona została początkującym, ponieważ większość programistów zawsze będzie na poziomie „średnio-zaawansowanym / początkującym”, a wielu nigdy nie poszerza swojej wiedzy poza wąski wycinek języka, w którym się specjalizują.
+
+Kolejne standardy (C++14, C++17, C++20, C++23 i C++26) kontynuują te kierunki: upraszczają codzienny kod (`auto`, wiązania strukturalne, `std::print`),
+zwiększają bezpieczeństwo (koncepty, `std::span`, `std::expected`, a w C++26 kontrakty, utwardzona biblioteka i zachowanie błędne zamiast niezdefiniowanego),
+przesuwają coraz więcej pracy na czas kompilacji (`constexpr`, `consteval`, refleksja) oraz rozbudowują bibliotekę standardową (zakresy, formatowanie, wątki, asynchroniczność).
 
 ***
 
@@ -96,7 +116,7 @@ Dla `std::vector<T>` konstruktor przenoszący:
 
 * przejmuje wskaźnik do tablicy z obiektu tymczasowego,
 
-* ustawia wskaźnik w obiekcie źródłowym na `nullptr`,
+* zostawia obiekt źródłowy w takim stanie, że jego destruktor niczego już nie zwolni (w typowej implementacji — przez ustawienie wskaźnika na `nullptr`),
 
 * dzięki temu:
 
@@ -112,17 +132,19 @@ Jeśli funkcja zwraca `std::vector<T>` przez wartość:
 ```cpp
 std::vector<int> stworzWektor()
 {
-    return {1, 2, 3};
+    std::vector<int> wynik = {1, 2, 3};   // zmienna lokalna
+    return wynik;                         // zwracana przez wartość
 }
 ```
 to:
 
-* obiekt tymczasowy jest **rvalue**,
-* kompilator automatycznie użyje **konstruktora przenoszącego**,
-* nie trzeba zmieniać sygnatury funkcji na `std::vector<T>&&` ani pisać dodatkowego kodu.
+* przy `return wynik;` kompilator traktuje zmienną lokalną jak **rvalue** (i tak już nie będzie używana),
+* jeśli nie pominie kopiowania, automatycznie użyje **konstruktora przenoszącego**,
+* nie trzeba zmieniać sygnatury funkcji na `std::vector<T>&&` ani pisać `std::move` w instrukcji `return`.
 
-> **Uwaga:** w tym konkretnym przykładzie kompilator zwykle w ogóle pomija kopiowanie i przenoszenie
-> (_copy elision_ — pominięcie kopiowania), a od C++17 jest to wręcz gwarantowane.
+> **Uwaga:** w tym przykładzie kompilatory zwykle w ogóle pomijają kopiowanie i przenoszenie
+> (_copy elision_ — pominięcie kopiowania; dla zmiennej lokalnej nazywa się to NRVO, ale nie jest ono gwarantowane).
+> Od C++17 pominięcie jest **gwarantowane**, gdy zwracana jest wartość tymczasowa, np. `return std::vector<int>{1, 2, 3};`.
 > Konstruktor przenoszący jest używany tam, gdzie takie pominięcie nie jest możliwe.
 
 **Co dokładnie robi konstruktor przenoszący?**
@@ -242,6 +264,10 @@ Dzięki przenoszeniu:
 * operacje są szybkie,
 * nie ma zbędnych kopii.
 
+> **Uwaga — `noexcept`:** `std::vector` przenosi elementy przy powiększaniu tylko wtedy, gdy konstruktor przenoszący elementu jest oznaczony `noexcept`
+> (mechanizm `std::move_if_noexcept`). Jeśli mógłby zgłosić wyjątek w połowie operacji, wektor nie potrafiłby przywrócić poprzedniego stanu,
+> więc — o ile typ da się kopiować — **kopiuje**. Własne konstruktory i operatory przenoszące należy więc oznaczać `noexcept`.
+
 ***
 
 ###### Przenoszenie jest fundamentem nowoczesnego C++
@@ -256,10 +282,9 @@ Bez przenoszenia:
 
 Przenoszenie umożliwia:
 
-* RAII,
-* zero-cost abstractions,
-* nowoczesne API,
-* bezpieczne zarządzanie zasobami.
+* zwracanie dużych obiektów z funkcji przez wartość bez narzutu,
+* typy, które można tylko przenosić, a nie kopiować (`std::unique_ptr`, `std::thread`, strumienie plikowe),
+* wygodne przekazywanie zasobów zarządzanych przez RAII między funkcjami i kontenerami.
 
 **Najkrótsza odpowiedź**:
 
