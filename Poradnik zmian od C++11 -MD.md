@@ -3667,6 +3667,11 @@ Zwykła funkcja działa sekwencyjnie: wchodzi, wykonuje się, wychodzi.
 Korutyna może wyjść tymczasowo (zawiesić się), a potem wrócić do miejsca
 zawieszenia i kontynuować.
 
+> **Uwaga:** przed C++20 kompilatory oferowały wersję eksperymentalną — Coroutines TS (ang. _Technical Specification_), z nagłówkiem `<experimental/coroutine>`
+> i przestrzenią nazw `std::experimental`. Nie była ona częścią standardu: jej treść (w nieco zmienionej postaci) weszła do C++20,
+> a eksperymentalny nagłówek usunięto z nowszych kompilatorów i bibliotek. Jeśli w starszych materiałach zobaczysz `std::experimental::coroutine_handle`,
+> w nowym kodzie używaj `std::coroutine_handle` z `<coroutine>`.
+
 ##### Trzy nowe słowa kluczowe
 
 * `co_return` — kończy korutynę i opcjonalnie zwraca wartość,
@@ -9641,7 +9646,7 @@ atomowyPtr.compare_exchange_strong(stary, nowyPtr);
 ```
 
 Wolnostojące funkcje `std::atomic_load` i `std::atomic_store` dla `shared_ptr`
-zostały oznaczone jako **przestarzałe w C++20**.
+zostały oznaczone jako **przestarzałe w C++20**, a w C++26 **usunięte**.
 
 ***
 
