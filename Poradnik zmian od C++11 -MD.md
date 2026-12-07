@@ -22,8 +22,13 @@ Układ dokumentu:
 3. **Zgodność z C** — co C++ przejął z kolejnych wersji języka C,
 4. **Funkcje usunięte lub przestarzałe** — zestawienie tego, czego nie należy już używać, uporządkowane według standardów.
 
-Przykłady kodu są opatrzone komentarzami; polskie nazwy służą tu tylko ułatwieniu czytania — w prawdziwych programach nazwy standardowe (`std::vector`, `std::move`) oczywiście pozostają angielskie.
-Przy najnowszych elementach (C++26) pojawiają się krótkie uwagi o dostępności w kompilatorach, bo nie wszystko jest jeszcze powszechnie obsługiwane.
+W przykładach polskie nazwy zmiennych i funkcji (`stworzWektor`, `wynik`) służą tylko
+czytelności tekstu — w prawdziwych programach zwykle używa się nazw angielskich.
+Nazwy z biblioteki standardowej (`std::vector`, `std::move`, `std::optional`) oczywiście zawsze
+pozostają w oryginalnej, angielskiej formie.
+
+Przy elementach z C++26 pojawiają się krótkie uwagi o dostępności w kompilatorach,
+bo nie wszystko jest jeszcze powszechnie obsługiwane.
 
 ## Cele projektowe C++11:
 
