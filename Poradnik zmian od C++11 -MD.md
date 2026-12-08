@@ -800,9 +800,7 @@ constexpr int a = kwadratCt(3); // OK
 // int n = 4; int b = kwadratCt(n); // błąd: n nie jest stałą, a funkcja musi być wywołana w czasie kompilacji
 ```
 
-**Uwaga o rzeczywistej ewaluacji**
-
-Nawet jeśli funkcja jest oznaczona `constexpr`, kompilator wykona jej obliczenie w czasie kompilacji **tylko wtedy, gdy kontekst tego wymaga** (np. inicjalizacja `constexpr`, rozmiar tablicy, wartość non-type template parameter). `consteval` natomiast wymusza kompilacyjną ewaluację.
+> **Uwaga o rzeczywistej ewaluacji:** Nawet jeśli funkcja jest oznaczona `constexpr`, kompilator wykona jej obliczenie w czasie kompilacji **tylko wtedy, gdy kontekst tego wymaga** (np. inicjalizacja `constexpr`, rozmiar tablicy, wartość non-type template parameter). `consteval` natomiast wymusza kompilacyjną ewaluację.
 
 **Krótkie podsumowanie**
 
@@ -1246,14 +1244,10 @@ auto innaZmienna = 5; // typ to int
 
 Typ `jakisWywolywalnyTyp` jest dokładnie tym, co zwraca odpowiednia instancja `std::bind` dla podanych argumentów. Kompilator zna ten typ bez problemu, ale użytkownik nie musi.
 
-**Uwaga dla początkującego**
-
-> `auto` **nie oznacza „dowolnego typu”**,
+> **Uwaga dla początkującego:** `auto` **nie oznacza „dowolnego typu”**,
 > oznacza: **„kompilator sam wpisze właściwy typ”**.
 
-**Uwaga historyczna**
-
-> W języku **B** (poprzedniku C), w C oraz w C++03 słowo `auto` oznaczało _zmienną automatyczną_ (lokalną) —
+> **Uwaga historyczna:** W języku **B** (poprzedniku C), w C oraz w C++03 słowo `auto` oznaczało _zmienną automatyczną_ (lokalną) —
 > było to praktycznie nieużywane słowo kluczowe. C++11 **zmienia jego znaczenie** — teraz służy do _wnioskowania typu_.
 
 ###### Uzupełnienie (C++17): nowe reguły dedukcji `auto` z listy inicjalizacyjnej
@@ -1960,10 +1954,10 @@ W tym przypadku ten sam efekt można by osiągnąć, używając parametru domyś
 Jednak delegowanie ma ważną zaletę: **domyślna wartość (np. 42) znajduje się w implementacji, a nie w interfejsie**.
 To ułatwia utrzymanie bibliotek — zmiana wartości domyślnej nie wymaga rekompilacji kodu użytkownika.
 
-**Uwaga dla początkującego:**
-W C++03 obiekt uznawano za skonstruowany dopiero po zakończeniu działania konstruktora.
-W C++11 obiekt uznaje się za skonstruowany, gdy **jakikolwiek konstruktor** zakończy działanie.
-Ponieważ delegowanie pozwala wykonać kilka konstruktorów po kolei, oznacza to, że konstruktor delegujący działa już na **w pełni skonstruowanym obiekcie**.
+> **Uwaga dla początkującego:**
+> W C++03 obiekt uznawano za skonstruowany dopiero po zakończeniu działania konstruktora.
+> W C++11 obiekt uznaje się za skonstruowany, gdy **jakikolwiek konstruktor** zakończy działanie.
+> Ponieważ delegowanie pozwala wykonać kilka konstruktorów po kolei, oznacza to, że konstruktor delegujący działa już na **w pełni skonstruowanym obiekcie**.
 
 Konstruktory klas pochodnych wykonują się **dopiero po zakończeniu całego delegowania** w klasach bazowych.
 
@@ -2229,10 +2223,10 @@ C++11 wprowadza nową stałą pustego wskaźnika: `nullptr`.
 ale **tylko przy inicjalizacji bezpośredniej** — np. `bool b(nullptr);` lub `static_cast<bool>(nullptr)`.
 Zapis kopiujący `bool b = nullptr;` jest błędem.
 
-**Uwaga historyczna:** Pierwotnie planowano, że r‑value typu `nullptr_t` **nie** będzie konwertowalne do `bool`. Jednak grupa robocza uznała, że taka konwersja jest pożądana dla spójności z zachowaniem zwykłych wskaźników. Zmiana została jednogłośnie przyjęta w czerwcu 2008 roku.
-Później (poprawka CWG 1423) konwersję ograniczono do inicjalizacji bezpośredniej, aby uniknąć niezamierzonych konwersji.
+> **Uwaga historyczna:** Pierwotnie planowano, że r‑value typu `nullptr_t` **nie** będzie konwertowalne do `bool`. Jednak grupa robocza uznała, że taka konwersja jest pożądana dla spójności z zachowaniem zwykłych wskaźników. Zmiana została jednogłośnie przyjęta w czerwcu 2008 roku.
+> Później (poprawka CWG 1423) konwersję ograniczono do inicjalizacji bezpośredniej, aby uniknąć niezamierzonych konwersji.
 
-**Uwaga dodatkowa:** Podobna propozycja została przyjęta również do standardu **C23**.
+> **Uwaga dodatkowa:** Podobna propozycja została przyjęta również do standardu **C23**.
 
 Dla kompatybilności wstecznej `0` nadal jest poprawną stałą pustego wskaźnika.
 
@@ -4999,9 +4993,8 @@ Dla literałów liczbowych, literał przetworzony (cooked literal) ma typ:
 * `unsigned long long` — dla literałów całkowitych,
 * `long double` — dla literałów zmiennoprzecinkowych.
 
-Uwaga:
-Nie ma potrzeby obsługi typów całkowitych ze znakiem,
-bo znak `-` jest operatorem unarnym, a nie częścią literału.
+> **Uwaga:** Nie ma potrzeby obsługi typów całkowitych ze znakiem,
+> bo znak `-` jest operatorem unarnym, a nie częścią literału.
 
 Przykład:
 ```cpp
@@ -6046,9 +6039,10 @@ int znak(Kierunek k)
 }
 ```
 Jest to standardowy odpowiednik `__builtin_unreachable()` (GCC/Clang) i `__assume(false)` (MSVC).
-Uwaga: jeśli do funkcji trafi wartość spoza wyliczenia (np. po błędnym rzutowaniu), program będzie
-miał niezdefiniowane zachowanie zamiast czytelnego błędu — w kodzie, któremu nie ufasz,
-lepiej obsłużyć taki przypadek jawnie.
+
+> **Uwaga:** jeśli do funkcji trafi wartość spoza wyliczenia (np. po błędnym rzutowaniu), program będzie
+> miał niezdefiniowane zachowanie zamiast czytelnego błędu — w kodzie, któremu nie ufasz,
+> lepiej obsłużyć taki przypadek jawnie.
 
 ##### Uzupełnienie (C++23): powtarzające się atrybuty
 
@@ -10181,7 +10175,7 @@ int opracuj(T1 a, T2 b)
 
 Dzięki cechom typów można też wykonywać **transformacje typów** (np. usuwanie `const`, dodawanie referencji), co jest niezbędne w zaawansowanych szablonach, gdzie `static_cast` i `const_cast` są niewystarczające.
 
-**Uwaga praktyczna:** metaprogramowanie daje eleganckie i zwarte rozwiązania, ale debugowanie błędów kompilacji może być trudne — komunikaty kompilatora bywają długie i nieintuicyjne.
+> **Uwaga praktyczna:** metaprogramowanie daje eleganckie i zwarte rozwiązania, ale debugowanie błędów kompilacji może być trudne — komunikaty kompilatora bywają długie i nieintuicyjne.
 
 #### Uzupełnienie (C++14/17/20/23)
 
